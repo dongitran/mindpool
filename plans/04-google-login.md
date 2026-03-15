@@ -145,6 +145,16 @@ Thêm `User` model trong server với:
 - `conversations.ts` route: `Conversation.find(filter)` cần thêm `{ userId: req.user.id }` vào filter.
 - `settings.ts` route: thay `userId: 'default'` bằng `req.user.id`.
 
+**Quy tắc CREATE operations (QUAN TRỌNG):**
+- Tất cả CREATE endpoints PHẢI set `userId: req.user.id` trên document mới. Cụ thể:
+  - `Conversation.create()` trong `conversations.ts` — hiện chỉ có `title`, `sub`, `messages`. Cần thêm `userId: req.user.id`.
+  - `Pool.create()` trong `pool.service.ts` (qua `createPool`) — hiện chỉ có `title`, `topic`, `agents`, v.v. Cần thêm `userId` parameter và truyền vào `Pool.create()`.
+  - `Settings` — khi tạo settings mặc định cho user mới lần đầu access, phải set `userId: req.user.id` thay vì `'default'`.
+- Không chỉ filter reads, mà writes cũng phải gắn ownership ngay từ đầu.
+
+**Cập nhật `mapPoolDocToShared` (pool.service.ts):**
+- Function `mapPoolDocToShared` (line 6-41) map từng field thủ công — khi thêm `userId` vào Pool model, PHẢI cập nhật function này để include `userId` trong response. Nếu không, field sẽ bị silently drop khỏi API response.
+
 **Worker process (internal):**
 - `queue/worker.ts` và `mindx.service.ts` tạo messages, cập nhật pool state trực tiếp qua Mongoose models — **không qua Express routes**. Do đó worker tự nhiên bypass auth middleware. Đây là behavior đúng vì worker là internal process, không phải user-facing API.
 - Không cần thay đổi worker để thêm auth. Worker chỉ cần đảm bảo poolId hợp lệ (đã có).
@@ -159,9 +169,10 @@ Thêm `User` model trong server với:
 ### 4.6 Chiến lược xóa tài khoản
 
 Khi user chọn "Xóa tài khoản" trong Settings:
-1. Hiện confirmation dialog với tên user và email.
+1. Hiện confirmation dialog với tên user và email (xem spec dialog tại 6.9A).
 2. Nếu user đang trong active meeting (pool `status === 'active'`), cảnh báo trước.
 3. Sau confirm: server cascade xóa theo **thứ tự chính xác** sau (tránh orphaned data):
+   0. **Set Redis key `user:deleting:{userId}` với TTL 5 phút** — worker PHẢI check key này trước khi process job cho pool, skip nếu user đang bị xóa. Mục đích: ngăn race condition khi worker tạo messages mới giữa lúc cascade delete.
    1. Tìm tất cả Pool IDs thuộc userId.
    2. Đặt các active pools về `status: 'completed'` (ngừng meeting loop worker).
    3. Xóa `Message` where `poolId` in user's pool IDs.
@@ -170,10 +181,13 @@ Khi user chọn "Xóa tài khoản" trong Settings:
    6. Xóa `Settings` where `userId`.
    7. Xóa `User` document.
    8. Clear **tất cả** Redis sessions của userId (scan `session:*`, kiểm tra `userId` match, xóa).
-   9. Clear cookie trên response.
+   9. Clear Redis key `user:deleting:{userId}`.
+   10. Clear cookie trên response.
 4. Redirect về landing `/`.
 
 **Lưu ý cascade:** Xóa Message TRƯỚC Pool vì Message reference poolId — nếu xóa Pool trước sẽ mất reference để tìm Messages. `MeetingLog` và `LLMLog` (observability data) KHÔNG xóa theo user — giữ lại cho audit trail.
+
+**Race condition protection:** Step 0 (set deleting flag) ngăn worker tạo orphaned messages. Worker check: `if (await redis.exists('user:deleting:' + pool.userId)) return;` trước khi generate agent response. Flag có TTL 5 phút để tự cleanup nếu cascade fail giữa chừng.
 
 **SSE connection cleanup:** Nếu user đang có active SSE connection khi xóa account, connection vẫn mở tạm thời. Khi heartbeat/reconnect xảy ra, session đã bị clear nên auth check fail → rơi vào flow 6.8A (session expired banner). Không cần force-close SSE từ server side.
 
@@ -238,15 +252,58 @@ Thứ tự middleware trong `index.ts`:
 3. express.json()
 4. cookie-parser()                    ← MỚI
 5. Global rate limiter (/api)
-6. Auth rate limiters (xem 5.8)       ← MỚI
-7. Auth routes mount (/api/auth)      ← MỚI, PUBLIC
-8. Auth middleware                    ← MỚI, inject req.user hoặc trả 401
-9. Protected routes mount (/api/conversations, /api/pool, /api/pools, /api/settings, /api/stream)
-10. Health check routes (/health, /api/health)
+6. Health check routes (/health, /api/health)   ← DI CHUYỂN LÊN, trước auth
+7. Auth rate limiters (xem 5.8)       ← MỚI
+8. Auth routes mount (/api/auth)      ← MỚI, PUBLIC
+9. Auth middleware                    ← MỚI, inject req.user hoặc trả 401
+10. Protected routes mount (/api/conversations, /api/pool, /api/pools, /api/settings, /api/stream)
 11. Error handler
 ```
 
 Auth middleware PHẢI nằm SAU rate limiter và SAU auth routes, nhưng TRƯỚC protected routes. Dependency mới: `cookie-parser` package.
+
+**Kiến trúc mounting strategy:**
+
+Tách `routes/index.ts` thành 2 router rõ ràng:
+
+```typescript
+// routes/index.ts — SAU auth refactor
+import { Router } from 'express';
+import { authRouter } from '../auth/auth.routes';
+import { authMiddleware } from '../auth/auth.middleware';
+import { conversationsRouter } from './conversations';
+import { poolRouter } from './pool';
+import { streamRouter } from './stream';
+import { settingsRouter } from './settings';
+
+// Public routes — KHÔNG qua auth middleware
+const publicApiRouter = Router();
+publicApiRouter.use('/auth', authRouter);
+
+// Protected routes — qua auth middleware
+const protectedApiRouter = Router();
+protectedApiRouter.use(authMiddleware);
+protectedApiRouter.use('/conversations', conversationsRouter);
+protectedApiRouter.use('/', poolRouter);
+protectedApiRouter.use('/stream', streamRouter);
+protectedApiRouter.use('/settings', settingsRouter);
+
+export { publicApiRouter, protectedApiRouter };
+```
+
+Trong `index.ts`:
+```typescript
+app.use('/api', publicApiRouter);     // auth routes (public)
+app.use('/api', protectedApiRouter);  // all other routes (protected)
+```
+
+### 5.2C Health check isolation
+
+Health check routes (`/health`, `/api/health`) PHẢI nằm NGOÀI scope auth middleware. Lý do:
+- K8s liveness/readiness probes gửi request KHÔNG có cookie → nếu bị auth middleware chặn sẽ nhận 401.
+- Pods sẽ bị restart liên tục (crash-loop) nếu readiness probe fail.
+
+**Giải pháp:** Đăng ký health check routes TRƯỚC `protectedApiRouter` trong `index.ts` (step 6 trong pipeline chain ở trên). Health checks không cần auth vì chỉ trả status, không expose user data.
 
 ### 5.3 Public auth endpoints
 
@@ -255,9 +312,13 @@ Auth middleware PHẢI nằm SAU rate limiter và SAU auth routes, nhưng TRƯ�
 - `POST /api/auth/google/exchange`
 - `GET /api/auth/google/start`
 - `GET /api/auth/google/callback`
-- `POST /api/auth/logout`
 - `POST /api/auth/test-login` — chỉ bật trong test/dev
+
+**Protected auth endpoints** (cần auth middleware):
+- `POST /api/auth/logout` — phải protected để ngăn attacker logout victim qua cookie theft. Nếu session hết hạn → vẫn trả 200 (idempotent logout).
 - `DELETE /api/auth/account` — protected (cần auth)
+
+**Lưu ý:** `logout` ban đầu được liệt kê là public, nhưng đã chuyển sang protected. Nếu logout là public, attacker có session cookie (via XSS) có thể log out nạn nhân. Pattern: protected endpoint, idempotent response.
 
 ### 5.4 Hành vi endpoint
 
@@ -275,6 +336,7 @@ Auth middleware PHẢI nằm SAU rate limiter và SAU auth routes, nhưng TRƯ�
 **`POST /api/auth/google/exchange`**
 - Nhận Google popup credential (ID token).
 - Verify token bằng `OAuth2Client.verifyIdToken()`.
+- **Nonce (khuyến nghị):** Generate `nonce` trên frontend trước khi gọi `useGoogleLogin()`, gửi cùng ID token lên server. Server verify `nonce` match trong `verifyIdToken()`. Chống token replay attack. Nếu `@react-oauth/google` không hỗ trợ nonce param, document lý do skip.
 - Upsert user (lookup theo `googleSub`, xem 4.5 cho conflict rules).
 - Tạo session, set cookie.
 - Response: `{ user: AuthUser }`.
@@ -288,6 +350,7 @@ Auth middleware PHẢI nằm SAU rate limiter và SAU auth routes, nhưng TRƯ�
 **`GET /api/auth/google/callback`**
 - Verify state từ Redis (one-time use, xóa sau khi dùng).
 - Exchange code lấy tokens.
+- **PKCE (xem xét):** Nếu `google-auth-library` hỗ trợ PKCE (code_verifier/code_challenge), nên dùng để chống authorization code interception. Nếu không hỗ trợ hoặc Google OAuth không yêu cầu, state parameter + one-time use đã đủ (Google OAuth server-side flow có client_secret làm lớp bảo vệ thêm).
 - Verify ID token, upsert user, tạo session, set cookie.
 - Redirect về `returnTo` đã sanitize (từ state) hoặc `/app` mặc định.
 
@@ -432,6 +495,7 @@ Ghi log cho các sự kiện auth quan trọng. Sử dụng Winston `logger` hi�
 
 - `google-auth-library` — Google token verification
 - `cookie-parser` — Parse cookie từ request header
+- `@types/cookie-parser` — TypeScript type definitions (devDependency)
 
 ### 5A.5 Frontend dependency
 
@@ -458,6 +522,28 @@ Thêm `authStore` (Zustand) tại `apps/web/src/stores/authStore.ts`:
 1. Fetch `/api/auth/config` → lưu vào `authStore.config`
 2. Fetch `/api/auth/session` → lưu `authStore.status` + `authStore.user`
 3. Resolve route (parse `window.location.pathname`)
+
+### 6.2A Bootstrap loading state
+
+Trong lúc `authStore.status === 'booting'` (từ khi app mount đến khi bootstrap xong, khoảng 100-500ms):
+
+- Render full-screen centered MindPool logo (🧠 + "MindPool" text).
+- Subtle pulse animation (`animate-pulse` Tailwind hoặc Framer Motion opacity 0.5 → 1).
+- Background: `bg-bg` (giữ consistent với app theme).
+- KHÔNG render Sidebar, KHÔNG render landing, KHÔNG fetch conversations/pools.
+- Khi `status` chuyển sang `'anonymous'` hoặc `'authenticated'`, dùng Framer Motion `AnimatePresence` với fade-out (200ms) trước khi mount layout tương ứng.
+
+**Lý do:** Layout (landing vs app shell) phụ thuộc auth state. Render skeleton không có ý nghĩa vì cấu trúc hoàn toàn khác nhau. Logo splash đơn giản, nhẹ, và tạo cảm giác chuyên nghiệp.
+
+### 6.2B Transition animation landing ↔ app shell
+
+Sau login thành công, user chuyển từ landing (marketing, no sidebar) sang app shell (sidebar + main content). Đây là visual shift lớn.
+
+- Dùng Framer Motion `AnimatePresence` với `mode='wait'`:
+  - Landing fade-out (opacity 1 → 0, 200ms, ease-in)
+  - App shell fade-in (opacity 0 → 1, 300ms, ease-out)
+- Tương tự cho logout: app shell fade-out → landing fade-in.
+- Không dùng slide animation (quá dramatic cho context switch này).
 4. Mount landing (nếu anonymous + route `/`) hoặc authenticated app shell (nếu authenticated + route `/app/*`)
 
 ### 6.3 Hành vi route gating
@@ -542,21 +628,34 @@ Sau lần đăng nhập đầu tiên, user chưa có conversation hay meeting n�
 ### 6.6A Profile trong SettingsScreen
 
 Thay đổi section Profile:
-- **Avatar**: Dùng `avatarUrl` từ Google. Fallback: generate initials từ `name` (2 ký tự đầu, nền gradient giống hiện tại).
+- **Avatar**: Dùng `avatarUrl` từ Google. Fallback: generate initials từ `name` (2 ký tự đầu, nền gradient giống hiện tại). Thuật toán initials: lấy ký tự đầu của 2 từ đầu tiên trong `name`. Nếu tên chỉ có 1 từ, lấy 2 ký tự đầu. Nếu tên rỗng, dùng "?".
 - **Name**: Hiển thị tên từ Google. Read-only, không cho phép edit trong đợt này.
 - **Email**: Hiển thị email từ Google. Read-only.
 - Bỏ nút "Edit Profile". Thay bằng nút "Đăng xuất" (`variant="outline"`).
 - Thêm label nhỏ "Đăng nhập bằng Google" dưới email.
 
+### 6.6B Multi-account scenario
+
+Đợt này không có nút "Switch Account" riêng. Flow cho user muốn đổi Google account:
+1. Đăng xuất (nút trong Settings).
+2. Đăng nhập lại → Google account picker hiện tất cả accounts.
+3. Chọn account khác → data tied to `googleSub` nên tự động load đúng data.
+
+Vì `settingsStore` đã chuyển sang in-memory (không persist localStorage), không có risk cross-account state leakage. React Query cache bị clear khi logout (xem 6.7), nên data cũ không hiển thị.
+
 ### 6.7 Hành vi API client
 
-- Thêm `credentials: 'include'` vào function `request()` trong `api.ts` để cookie được gửi kèm mỗi request.
+- Thêm `credentials: 'include'` vào **CẢ HAI** nơi dùng `fetch()` trong `api.ts`:
+  1. Function `request()` (line 5-12) — base API client.
+  2. Function `sendConversationMessageStream()` (line 37) — dùng `fetch()` riêng, KHÔNG qua `request()`. **Phải thêm `credentials: 'include'` trực tiếp vào fetch call tại line 37**, nếu không cookie sẽ KHÔNG được gửi cho conversation streaming → 401.
+- `streamPool()` dùng `EventSource` — same-origin qua proxy nên cookie tự động gửi. Không cần thay đổi, nhưng nên verify.
 - Normalize `401` handling:
   - Clear auth state (`authStore`)
   - Clear React Query cache (`queryClient.clear()`)
   - Reset app state, meeting state, settings state
   - Quay về landing `/`
 - Tạo response interceptor: nếu bất kỳ API nào trả 401, trigger flow trên.
+- **Parse error body cho auth errors:** Hiện tại `request()` throw `new Error('API Error: ${res.status}')` và mất error body. Cần parse JSON body cho 4xx errors để hiển thị thông báo cụ thể (VD: 409 conflict → "Email này đã được đăng ký bởi tài khoản Google khác").
 
 ### 6.7A Mobile Auth — Popup Fallback
 
@@ -594,6 +693,22 @@ Khi user đang xem active meeting và session hết hạn:
 - Nếu user đang trong active meeting (pool `status === 'active'`), hiện confirmation dialog: "Bạn đang trong meeting đang hoạt động. Đăng xuất sẽ ngắt kết nối. Tiếp tục?"
 - Nếu không có active meeting, logout trực tiếp không cần confirm.
 
+### 6.9A Xác nhận xóa tài khoản (dialog spec)
+
+Khi user nhấn "Xóa tài khoản" trong SettingsScreen:
+
+**Dialog bình thường:**
+- Tiêu đề: "Xóa tài khoản"
+- Nội dung: "Bạn sắp xóa vĩnh viễn tài khoản **{user.name}** ({user.email}). Tất cả dữ liệu bao gồm cuộc trò chuyện, meetings, và cài đặt sẽ bị xóa và không thể khôi phục."
+- Button chính (destructive): "Xóa tài khoản" (màu đỏ)
+- Button phụ: "Hủy"
+
+**Dialog khi có active meeting:**
+- Thêm warning banner trong dialog: "⚠️ Bạn đang có {N} meeting đang hoạt động. Các meetings này sẽ bị dừng ngay lập tức."
+- Buttons giữ nguyên.
+
+**Loading state:** Sau khi confirm, button chuyển sang loading spinner + disabled. Dialog không đóng cho đến khi API response (hoặc timeout 30s).
+
 ---
 
 ## 7. Landing Page Spec
@@ -611,7 +726,7 @@ Khi user đang xem active meeting và session hết hạn:
 - Product benefits / use cases
 - Screenshots hoặc visual preview (có thể dùng ảnh thực từ app)
 - Primary login CTA: "Đăng nhập với Google"
-- Topic pills gợi ý (reuse từ `WelcomeScreen` TOPIC_PILLS constant)
+- Topic pills gợi ý (reuse từ `WelcomeScreen` TOPIC_PILLS constant). **Lưu ý:** TOPIC_PILLS hiện nằm trong `WelcomeScreen.tsx`. Cần extract ra file constant riêng (VD: `constants/topicPills.ts`) để share giữa LandingPage và WelcomeScreen.
 
 ### 7.3 Yêu cầu UX
 
@@ -681,6 +796,14 @@ Khi user đang xem active meeting và session hết hạn:
 - README — thêm hướng dẫn Google Console setup
 
 ### 8.4 Rollout và reset
+
+**Deploy sequence (QUAN TRỌNG):**
+1. Scale down server (0 replicas / stop Docker Compose).
+2. Run reset script (clear data + reseed agents).
+3. Deploy new server version.
+4. Verify health checks pass.
+
+**KHÔNG deploy server mới trước khi reset data.** Lý do: server mới expect `userId` trên tất cả documents. Documents cũ không có `userId` → query failures, 500 errors.
 
 Reset rollout:
 - Clear `users`
@@ -776,6 +899,47 @@ Thêm section trong README hoặc file riêng `docs/google-oauth-setup.md`:
   pulumi config set --secret googleClientId "${{ secrets.MINDPOOL_GOOGLE_CLIENT_ID }}"
   pulumi config set --secret googleClientSecret "${{ secrets.MINDPOOL_GOOGLE_CLIENT_SECRET }}"
   ```
+
+### 8.11 Terms of Service và Privacy Policy
+
+**Bắt buộc trước khi submit Google OAuth consent screen.** Google yêu cầu link đến Privacy Policy. Nếu thiếu → consent screen review bị reject → không thể dùng Google Login.
+
+**Giải pháp đợt này:**
+- Tạo 2 static pages: `/terms` và `/privacy`.
+- Nội dung: placeholder hợp lệ bao gồm:
+  - Tên sản phẩm (MindPool)
+  - Dữ liệu thu thập (Google profile: name, email, avatar)
+  - Cách sử dụng (xác thực, hiển thị profile)
+  - Không chia sẻ với bên thứ ba
+  - Cách xóa tài khoản (Settings → Xóa tài khoản)
+  - Liên hệ (email)
+- Serve qua frontend (static route trong SPA hoặc file HTML riêng trong nginx).
+- Link từ: landing page footer, auth panel footer, Google OAuth consent screen config.
+
+**Lưu ý:** Đây là placeholder. Nội dung chính thức cần review bởi legal (nếu có) trước production launch.
+
+### 8.12 Auth kill-switch (emergency rollback)
+
+Nếu auth gây vấn đề nghiêm trọng sau deploy, cần cách nhanh chóng disable mà KHÔNG cần rollback code.
+
+**Giải pháp:** Env var `AUTH_BYPASS=true`:
+- Auth middleware skip authentication, inject hardcoded default user: `{ id: 'bypass', email: 'bypass@mindpool.local', name: 'Bypass User' }`.
+- Tất cả data thuộc về user `bypass` → hành vi giống single-user cũ.
+- Rate limiting auth endpoints vẫn active (an toàn).
+- TUYỆT ĐỐI không bật trong production bình thường. Chỉ dùng cho emergency.
+- Log CRITICAL warning khi `AUTH_BYPASS=true` được detect.
+
+**Thêm vào config:**
+```
+AUTH_BYPASS: z.enum(['true', 'false']).default('false')
+```
+
+### 8.13 HTTPS enforcement cho production
+
+Nếu `NODE_ENV === 'production'` và `APP_ORIGIN` không bắt đầu bằng `https://`:
+- Server PHẢI log CRITICAL warning: "APP_ORIGIN is not HTTPS in production — cookies will not be secure".
+- Khuyến nghị: refuse to start (exit code 1). Nếu quá strict, có thể chỉ log warning nhưng set `Secure=false` trên cookie (downgrade rõ ràng).
+- Mục đích: ngăn misconfiguration khiến cookie gửi qua plain HTTP.
 
 ---
 
@@ -910,6 +1074,12 @@ const response = await request.post('/api/auth/test-login', {
 - `MeetingLog` và `LLMLog` không bị xóa khi user xóa account (giữ cho audit trail).
 - Worker process (meeting loop) bypass auth middleware vì truy cập Mongoose trực tiếp — đây là behavior mong muốn.
 - CSP headers chỉ bắt buộc cho production nginx config; dev environments không cần.
+- Terms of Service và Privacy Policy cần placeholder pages trước khi submit Google OAuth consent screen.
+- Auth kill-switch (`AUTH_BYPASS=true`) chỉ dùng cho emergency rollback, KHÔNG bật trong production bình thường.
+- HTTPS enforcement: production PHẢI dùng `https://` cho `APP_ORIGIN`.
+- Nonce cho popup flow: khuyến nghị nếu `@react-oauth/google` hỗ trợ, optional nếu không.
+- Multi-account: không có Switch Account button; user logout + login lại với account khác.
+- Deploy sequence: reset data TRƯỚC khi deploy server mới.
 
 ---
 
@@ -928,26 +1098,29 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - `apps/server/src/auth/auth.routes.ts` — Auth endpoints
 - `apps/server/src/auth/auth.schemas.ts` — Zod validation
 - `apps/server/src/models/User.ts` — User model
+- `apps/server/src/types/express.d.ts` — Extend Express Request type với `user?: AuthUser` (BẮT BUỘC cho TypeScript compilation)
 
 **Files sửa:**
 - `packages/shared/src/types/auth.ts` — Shared auth contracts (AuthUser, AuthSessionStatus, AuthConfig)
+- `packages/shared/src/types/index.ts` — Thêm `export * from './auth'` (QUAN TRỌNG: thiếu export này sẽ khiến frontend không import được auth types)
 - `packages/shared/src/types/conversation.ts` — Thêm `userId` vào Conversation type
 - `packages/shared/src/types/pool.ts` — Thêm `userId` vào Pool type
 - `packages/shared/src/types/settings.ts` — Thêm `userId` vào Settings type, xoá `DEFAULT_SETTINGS.userId: 'default'`
-- `apps/server/src/models/Pool.ts` — Thêm `userId` field + compound indexes
-- `apps/server/src/models/Conversation.ts` — Thêm `userId` field + compound index
+- `apps/server/src/models/Pool.ts` — Thêm `userId` field + compound indexes. Xoá single `updatedAt` index khi thêm compound `(userId, updatedAt)` index (tránh redundancy).
+- `apps/server/src/models/Conversation.ts` — Thêm `userId` field + compound index. Xoá single `updatedAt` index tương tự.
 - `apps/server/src/models/Settings.ts` — Xoá `default: 'default'`
 - `apps/server/src/models/index.ts` — Export User
-- `apps/server/src/config/index.ts` — Thêm auth env vars vào Zod schema
-- `apps/server/src/index.ts` — Thêm cookie-parser, auth rate limiters, auth routes, auth middleware
-- `apps/server/src/routes/index.ts` — Mount order (auth routes trước protected routes)
-- `apps/server/src/routes/conversations.ts` — Filter by `req.user.id`
-- `apps/server/src/routes/pool.ts` — Filter by `req.user.id`
+- `apps/server/src/config/index.ts` — Thêm auth env vars vào Zod schema (bao gồm `AUTH_BYPASS`)
+- `apps/server/src/index.ts` — Thêm cookie-parser, tách publicApiRouter/protectedApiRouter, di chuyển health checks lên trước auth middleware, thêm auth rate limiters
+- `apps/server/src/routes/index.ts` — Tách thành `publicApiRouter` + `protectedApiRouter` (xem 5.2B)
+- `apps/server/src/routes/conversations.ts` — Filter by `req.user.id` cho reads VÀ set `userId` cho creates
+- `apps/server/src/routes/pool.ts` — Filter by `req.user.id` cho reads VÀ pass `userId` cho creates
 - `apps/server/src/routes/settings.ts` — Thay `userId: 'default'` bằng `req.user.id`
 - `apps/server/src/routes/stream.ts` — Verify pool ownership trước khi mở SSE
-- `apps/server/src/services/pool.service.ts` — Thêm `userId` parameter vào methods
+- `apps/server/src/services/pool.service.ts` — Thêm `userId` parameter vào `createPool`, `listPools`, `getPool`. Cập nhật `mapPoolDocToShared` để include `userId`.
+- `apps/server/src/queue/worker.ts` — Thêm check `user:deleting:{userId}` Redis key trước khi process job (xem 4.6)
 - `apps/server/src/di.ts` — Cập nhật nếu cần
-- `apps/server/package.json` — Thêm `google-auth-library`, `cookie-parser`
+- `apps/server/package.json` — Thêm `google-auth-library`, `cookie-parser`, `@types/cookie-parser` (devDep)
 - `.env.example` — Thêm auth env vars
 - `scripts/seed-db.ts` — Xoá default settings seeding
 
@@ -956,6 +1129,8 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - Integration tests cho ownership filtering
 - `POST /api/auth/test-login` hoạt động
 - Existing endpoints trả 401 khi không có cookie
+- **Update TẤT CẢ existing integration tests** (`conversations.routes.test.ts`, `pool.routes.test.ts`, v.v.): mock auth hoặc dùng test-login trước khi gọi protected endpoints. Tests hiện tại KHÔNG có auth → sẽ nhận 401 ngay lập tức.
+- `pnpm typecheck` pass (verify `express.d.ts` type extension hoạt động)
 
 ### Phase 4B — Frontend Auth + Landing
 
@@ -970,43 +1145,49 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - `apps/web/src/components/auth/AuthPanel.tsx` — Login modal/bottom sheet
 
 **Files sửa:**
-- `apps/web/src/App.tsx` — Auth bootstrap, route gating, layout split (landing vs app shell)
+- `apps/web/src/App.tsx` — Auth bootstrap, route gating, layout split (landing vs app shell), AnimatePresence transition (xem 6.2B)
 - `apps/web/src/main.tsx` — Wrap với `GoogleOAuthProvider`
-- `apps/web/src/lib/api.ts` — Thêm `credentials: 'include'`, 401 interceptor
+- `apps/web/src/lib/api.ts` — Thêm `credentials: 'include'` vào CẢ `request()` VÀ `sendConversationMessageStream()`, 401 interceptor, parse error body
 - `apps/web/src/stores/appStore.ts` — Thêm `pendingReturnTo`, update URL paths `/app/*`
 - `apps/web/src/stores/settingsStore.ts` — Xoá `zustand/persist`, chuyển sang server-sync
 - `apps/web/src/hooks/useApiQueries.ts` — Thêm `enabled: isAuthenticated` gate
 - `apps/web/src/hooks/useSSE.ts` — Check session trước reconnect
-- `apps/web/src/screens/SettingsScreen.tsx` — Google profile, logout button, delete account
-- `apps/web/src/screens/WelcomeScreen.tsx` — Giữ cho authenticated app (in-app onboarding)
+- `apps/web/src/screens/SettingsScreen.tsx` — Google profile, logout button, delete account dialog (xem 6.9A)
+- `apps/web/src/screens/WelcomeScreen.tsx` — Giữ cho authenticated app (in-app onboarding). Extract TOPIC_PILLS ra constants file riêng.
+- `apps/web/src/screens/HistoryScreen.tsx` — Xem xét: giờ chỉ show pools của authenticated user (data tự filter từ server). Không cần sửa logic nếu đã dùng `usePools()`.
 - `apps/web/src/components/Sidebar.tsx` — Chỉ render khi authenticated
 - `apps/web/package.json` — Thêm `@react-oauth/google`
 - `apps/web/src/index.html` — Thêm meta tags (title, description)
+- `apps/web/src/constants/topicPills.ts` — Extract từ WelcomeScreen, share với LandingPage
 
 **Verify:**
 - Landing page hiển thị cho anonymous
+- Bootstrap loading state hiện logo khi `status === 'booting'` (xem 6.2A)
 - Auth panel popup + redirect flow hoạt động
 - Route gating: anonymous → landing, authenticated → /app
 - Legacy routes redirect sang /app/*
 - 401 → clear state → về landing
 - Settings hiện Google profile thật
+- Transition animation landing → app smooth (xem 6.2B)
 
 ### Phase 4C — Polish, Infra, E2E
 
 **Mục tiêu:** Production-ready, E2E tests pass, infra deployed.
 
 **Files sửa:**
-- `apps/web/nginx.conf` — Thêm CSP headers
+- `apps/web/nginx.conf` — Thêm CSP headers + HSTS header (`Strict-Transport-Security: max-age=31536000; includeSubDomains`)
 - `docker-compose.yml` — Thêm auth env vars cho server service
 - `infra/secrets.ts` — Thêm Google OAuth secrets
 - `infra/api.ts` — Thêm auth env vars vào Deployment
 - `.github/workflows/deploy.yml` — Thêm Pulumi config set commands
-- `e2e/tests/*.spec.ts` — Thêm auth mocks, update routes
+- `e2e/tests/*.spec.ts` — Thêm auth mocks, update routes `/app/*`
 - `e2e/pages/SetupPoolPage.ts` — Cập nhật nếu cần
 
 **Files mới:**
 - `e2e/tests/auth.spec.ts` — Auth-specific E2E tests
 - `e2e/tests/landing.spec.ts` — Landing page E2E tests
+- `apps/web/src/screens/TermsPage.tsx` — Terms of Service placeholder (xem 8.11)
+- `apps/web/src/screens/PrivacyPage.tsx` — Privacy Policy placeholder (xem 8.11)
 - `docs/google-oauth-setup.md` — Setup guide
 
 **Verify:**
@@ -1048,4 +1229,27 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - Plan đã đặc tả ownership filtering layer (route vs service) (4.4).
 - Plan đã đặc tả `enabled` gate pattern cho React Query hooks (6.5).
 - Plan đã chia implementation thành 3 sub-phases với file lists cụ thể (Section 11).
+
+**Bổ sung từ multi-expert review (2026-03-15):**
+- Plan đã đặc tả health check isolation khỏi auth middleware (5.2C).
+- Plan đã chỉ rõ mounting strategy: tách `publicApiRouter` + `protectedApiRouter` (5.2B).
+- Plan đã đặc tả bootstrap loading state UI (6.2A).
+- Plan đã đặc tả transition animation landing ↔ app shell (6.2B).
+- Plan đã chuyển `POST /api/auth/logout` sang protected (5.3).
+- Plan đã đặc tả quy tắc CREATE operations phải set `userId` (4.4).
+- Plan đã đặc tả race condition protection cho cascade delete (4.6).
+- Plan đã đặc tả credentials cho CẢ `request()` VÀ `sendConversationMessageStream()` (6.7).
+- Plan đã yêu cầu Terms of Service + Privacy Policy pages (8.11).
+- Plan đã đặc tả auth kill-switch cho emergency rollback (8.12).
+- Plan đã đặc tả HTTPS enforcement cho production (8.13).
+- Plan đã ghi nhận nonce/PKCE considerations (5.4).
+- Plan đã address multi-account scenario (6.6B).
+- Plan đã đặc tả deploy sequence: reset trước deploy (8.4).
+- Plan đã yêu cầu update existing integration tests cho auth (Phase 4A Verify).
+- Plan đã yêu cầu TypeScript `express.d.ts` type extension (Phase 4A Files).
+- Plan đã yêu cầu `mapPoolDocToShared` update (4.4, Phase 4A Files).
+- Plan đã đặc tả delete account confirmation dialog (6.9A).
+- Plan đã yêu cầu extract TOPIC_PILLS constant để share (7.2, Phase 4B).
+- Plan đã yêu cầu HSTS header cho production (Phase 4C).
+
 - Không có implementation code trong đợt cập nhật này; chỉ cập nhật tài liệu kế hoạch.
