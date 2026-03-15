@@ -3,6 +3,16 @@
 ## 🤖 AI Agent Instructions (CRITICAL)
 - **MANDATORY FIRST STEP**: You MUST **ALWAYS** read and review all relevant rule files inside the `.agents/rules/` directory before starting any task or writing any code. These rules govern how you should implement features, debug, and document changes.
 
+**Rule files in `.agents/rules/`:**
+| File | Coverage |
+|---|---|
+| `anti-laziness-and-deep-research.md` | No assumptions, mandatory planning, self-correction |
+| `strict-git-hooks.md` | Never bypass git hooks (`--no-verify`) |
+| `typescript-strict-rules.md` | No `any`/`!`/`@ts-ignore`/enum, Zod validation, explicit async return types, Mongoose typing |
+| `testing-playwright-rules.md` | Locator strategy, no `waitForTimeout`, test isolation, Page Object Model, CI config |
+| `security-guardrails.md` | No secrets in code, validate `req.body`, no `eval()`, safe MongoDB queries, safe error responses |
+| `code-quality-guardrails.md` | File/function size limits, Rule of Three, no commented-out code, comments explain why |
+
 ## Project Overview
 Mindpool is an AI multi-agent discussion platform. Users create "pools" (meeting rooms) with AI expert agents, each with a distinct perspective, collaboratively analyzing and debating any topic via a raise-hand queue system.
 
