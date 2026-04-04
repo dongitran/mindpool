@@ -96,6 +96,14 @@
     "upserted",
     "idempotently",
     "dedup",
-    "partialize"
+    "partialize",
+    "thiendong",
+    "THIENDONG",
+    "sadd",
+    "SADD",
+    "srem",
+    "SREM",
+    "smembers",
+    "SMEMBERS"
   ]
 }

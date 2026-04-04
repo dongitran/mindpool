@@ -16,7 +16,7 @@ router.post('/pool/create', validate(createPoolSchema), async (req, res, next) =
     const { topic, agentIds, conversationId } = req.body;
     logger.info('Pool creation request received', { topic, agentCount: agentIds?.length, conversationId });
 
-    const pool = await poolService.createPool(topic, agentIds, conversationId || '');
+    const pool = await poolService.createPool(topic, agentIds, conversationId || '', req.user!.id);
     const poolId = pool._id.toString();
 
     logMeetingInfo(poolId, 'pool_created', 'Pool document created', {
@@ -74,6 +74,7 @@ router.get('/pool/:id', validateObjectId(), async (req, res, next) => {
   try {
     const pool = await poolService.getPool(req.params.id as string);
     if (!pool) throw ApiError.notFound('Pool not found');
+    if (pool.userId !== req.user!.id) throw ApiError.notFound('Pool not found');
     res.json(pool);
   } catch (error) {
     next(error);
@@ -85,7 +86,7 @@ router.get('/pools', async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 20, 1), 100);
     const cursor = req.query.cursor as string | undefined;
-    const result = await poolService.listPools({ limit, cursor });
+    const result = await poolService.listPools({ limit, cursor, userId: req.user!.id });
     res.json(result);
   } catch (error) {
     next(error);
@@ -100,6 +101,7 @@ router.post('/pool/:id/message', validateObjectId(), validate(sendMessageSchema)
     const poolId = req.params.id as string;
     const pool = await poolService.getPool(poolId);
     if (!pool) throw ApiError.notFound('Pool not found');
+    if (pool.userId !== req.user!.id) throw ApiError.notFound('Pool not found');
 
     // Persist user message
     const message = await poolService.addMessage(poolId, { agentId: 'user', content });

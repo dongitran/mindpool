@@ -63,6 +63,13 @@ async function maybeUnsubscribePoolChannel(poolId: string): Promise<void> {
 router.get('/:poolId', validateObjectId('poolId'), async (req: Request<{ poolId: string }>, res: Response) => {
   const { poolId } = req.params;
 
+  // Ownership check
+  const poolDoc = await Pool.findById(poolId);
+  if (!poolDoc || poolDoc.userId !== req.user!.id) {
+    res.status(404).json({ error: { message: 'Pool not found', code: 'NOT_FOUND' } });
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');

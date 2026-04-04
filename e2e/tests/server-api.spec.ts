@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { setupAuthSession } from '../lib/auth';
 
 /** Parse an SSE text body and return the data from the last 'done' event */
 function parseSSEResponse(body: string): any {
@@ -24,6 +25,11 @@ function parseSSEResponse(body: string): any {
 test.describe.serial('Server API Endpoints', () => {
   let conversationId: string;
   let poolId: string;
+
+  test.beforeAll(async ({ request }) => {
+    // Authenticate via test-login endpoint (requires AUTH_TEST_LOGIN_ENABLE=true on server)
+    await setupAuthSession(request);
+  });
 
   test('POST /api/conversations should create a new conversation', async ({ request }) => {
     const response = await request.post('/api/conversations', {

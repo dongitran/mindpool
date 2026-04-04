@@ -23,6 +23,7 @@ interface MeetingState {
   queue: { agentId: string; position: number }[];
   streamingChunks: Record<string, string>;
   isLoading: boolean;
+  sessionExpired: boolean;
 
   setCurrentPool: (poolId: string, pool: Pool) => void;
   addMessage: (message: MeetingMessage) => void;
@@ -33,6 +34,7 @@ interface MeetingState {
   updateQueue: (queue: { agentId: string; position: number }[]) => void;
   setPoolComplete: (wrapUp: string) => void;
   setLoading: (isLoading: boolean) => void;
+  setSessionExpired: (expired: boolean) => void;
   reset: () => void;
 }
 
@@ -44,6 +46,7 @@ export const useMeetingStore = create<MeetingState>((set) => ({
   queue: [],
   streamingChunks: {},
   isLoading: false,
+  sessionExpired: false,
 
   setCurrentPool: (poolId, pool) =>
     set((s) => ({
@@ -119,6 +122,7 @@ export const useMeetingStore = create<MeetingState>((set) => ({
     set((s) => ({ agentStates: { ...s.agentStates, [agentId]: state } })),
   updateQueue: (queue) => set({ queue }),
   setLoading: (isLoading) => set({ isLoading }),
+  setSessionExpired: (expired) => set({ sessionExpired: expired }),
   setPoolComplete: (wrapUp) =>
     set((s) => ({
       pool: s.pool ? { ...s.pool, status: 'completed' } : null,
@@ -136,5 +140,6 @@ export const useMeetingStore = create<MeetingState>((set) => ({
       queue: [],
       streamingChunks: {},
       isLoading: false,
+      sessionExpired: false,
     }),
 }));

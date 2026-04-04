@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 
 interface SettingsData {
   defaultModel: string;
@@ -17,38 +16,28 @@ interface SettingsData {
 interface SettingsState extends SettingsData {
   updateSetting: <K extends keyof SettingsData>(key: K, value: SettingsData[K]) => void;
   setAll: (settings: Partial<SettingsData>) => void;
+  syncFromServer: () => Promise<void>;
 }
 
-export const useSettingsStore = create<SettingsState>()(
-  persist(
-    (set) => ({
-      defaultModel: 'kimi-k2',
-      thinkingBudget: 10,
-      autoStartDiscussion: true,
-      showThinkingDefault: false,
-      mindxEnabled: true,
-      autoRecap: true,
-      maxAgentsPerPool: 6,
-      compactSidebar: false,
-      accentColor: '#3dffc0',
-      apiKeys: {},
+export const useSettingsStore = create<SettingsState>((set) => ({
+  defaultModel: 'kimi-k2',
+  thinkingBudget: 10,
+  autoStartDiscussion: true,
+  showThinkingDefault: false,
+  mindxEnabled: true,
+  autoRecap: true,
+  maxAgentsPerPool: 6,
+  compactSidebar: false,
+  accentColor: '#3dffc0',
+  apiKeys: {},
 
-      updateSetting: (key, value) => set({ [key]: value } as Partial<SettingsState>),
-      setAll: (settings) => set(settings),
-    }),
-    {
-      name: 'mindpool-settings',
-      partialize: (state) => ({
-        defaultModel: state.defaultModel,
-        thinkingBudget: state.thinkingBudget,
-        autoStartDiscussion: state.autoStartDiscussion,
-        showThinkingDefault: state.showThinkingDefault,
-        mindxEnabled: state.mindxEnabled,
-        autoRecap: state.autoRecap,
-        maxAgentsPerPool: state.maxAgentsPerPool,
-        compactSidebar: state.compactSidebar,
-        accentColor: state.accentColor,
-      }),
-    }
-  )
-);
+  updateSetting: (key, value) => set({ [key]: value } as Partial<SettingsState>),
+  setAll: (settings) => set(settings),
+  syncFromServer: async () => {
+    try {
+      const { api } = await import('../lib/api');
+      const settings = await api.getSettings();
+      set(settings as Partial<SettingsData>);
+    } catch { /* fail silently */ }
+  },
+}));

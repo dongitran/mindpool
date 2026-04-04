@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { mockAuthRoutes } from '../lib/auth';
 
 const MOCK_POOL = {
   _id: 'abc123def456',
@@ -15,7 +16,8 @@ const MOCK_CONVERSATION = {
   sub: 'Test',
 };
 
-function setupMocks(page: import('@playwright/test').Page) {
+async function setupMocks(page: import('@playwright/test').Page) {
+  await mockAuthRoutes(page);
   return Promise.all([
     page.route('**/api/pools', async (route) => {
       await route.fulfill({
@@ -41,6 +43,13 @@ function setupMocks(page: import('@playwright/test').Page) {
           messages: [],
           queue: [],
         }),
+      });
+    }),
+    page.route('**/api/settings', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({}),
       });
     }),
   ]);
@@ -73,51 +82,59 @@ function mockSSE(page: import('@playwright/test').Page, poolId: string) {
 }
 
 test.describe('URL Routing', () => {
-  test('click New Pool → URL becomes /chat/new', async ({ page }) => {
+  test('click New Pool → URL becomes /app/chat/new', async ({ page }) => {
     await setupMocks(page);
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('New Pool').click();
-    await expect(page).toHaveURL(/\/chat\/new$/);
+    await expect(page).toHaveURL(/\/app\/chat\/new$/);
   });
 
-  test('click pool in sidebar → URL becomes /meeting/${id}', async ({ page }) => {
+  test('click pool in sidebar → URL becomes /app/meeting/${id}', async ({ page }) => {
     await setupMocks(page);
     await mockSSE(page, MOCK_POOL._id);
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('URL Test Pool').click();
-    await expect(page).toHaveURL(new RegExp(`/meeting/${MOCK_POOL._id}$`));
+    await expect(page).toHaveURL(new RegExp(`/app/meeting/${MOCK_POOL._id}$`));
   });
 
-  test('direct navigation to /meeting/${id} → loads meeting', async ({ page }) => {
+  test('direct navigation to /app/meeting/${id} → loads meeting', async ({ page }) => {
     await setupMocks(page);
     await mockSSE(page, MOCK_POOL._id);
-    await page.goto(`/meeting/${MOCK_POOL._id}`);
+    await page.goto(`/app/meeting/${MOCK_POOL._id}`);
     // Meeting screen should load — check for pool title in main content area
     await expect(page.getByRole('main').getByText('URL Test Pool')).toBeVisible({ timeout: 5000 });
   });
 
-  test('F5 reload at /meeting/${id} → stays on meeting', async ({ page }) => {
+  test('F5 reload at /app/meeting/${id} → stays on meeting', async ({ page }) => {
+    await setupMocks(page);
+    await mockSSE(page, MOCK_POOL._id);
+    await page.goto(`/app/meeting/${MOCK_POOL._id}`);
+    await expect(page.getByRole('main').getByText('URL Test Pool')).toBeVisible({ timeout: 5000 });
+    // Reload
+    await page.reload();
+    await expect(page).toHaveURL(new RegExp(`/app/meeting/${MOCK_POOL._id}$`));
+    await expect(page.getByRole('main').getByText('URL Test Pool')).toBeVisible({ timeout: 5000 });
+  });
+
+  test('browser back from /app/meeting/${id} → returns to /app', async ({ page }) => {
+    await setupMocks(page);
+    await mockSSE(page, MOCK_POOL._id);
+    // Start at welcome
+    await page.goto('/app');
+    await expect(page).toHaveURL(/\/app$/);
+    // Navigate to meeting via sidebar click
+    await page.getByText('URL Test Pool').click();
+    await expect(page).toHaveURL(new RegExp(`/app/meeting/${MOCK_POOL._id}$`));
+    // Go back
+    await page.goBack();
+    await expect(page).toHaveURL(/\/app$/);
+  });
+
+  // Legacy URL redirects
+  test('legacy /meeting/${id} → loads meeting for authenticated user', async ({ page }) => {
     await setupMocks(page);
     await mockSSE(page, MOCK_POOL._id);
     await page.goto(`/meeting/${MOCK_POOL._id}`);
     await expect(page.getByRole('main').getByText('URL Test Pool')).toBeVisible({ timeout: 5000 });
-    // Reload
-    await page.reload();
-    await expect(page).toHaveURL(new RegExp(`/meeting/${MOCK_POOL._id}$`));
-    await expect(page.getByRole('main').getByText('URL Test Pool')).toBeVisible({ timeout: 5000 });
-  });
-
-  test('browser back from /meeting/${id} → returns to /', async ({ page }) => {
-    await setupMocks(page);
-    await mockSSE(page, MOCK_POOL._id);
-    // Start at welcome
-    await page.goto('/');
-    await expect(page).toHaveURL(/\/$/);
-    // Navigate to meeting via sidebar click
-    await page.getByText('URL Test Pool').click();
-    await expect(page).toHaveURL(new RegExp(`/meeting/${MOCK_POOL._id}$`));
-    // Go back
-    await page.goBack();
-    await expect(page).toHaveURL(/\/$/);
   });
 });

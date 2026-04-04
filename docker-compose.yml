@@ -42,6 +42,12 @@ services:
       REDIS_URL: redis://redis:6379
       PORT: 3001
       NODE_ENV: development
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      APP_ORIGIN: http://localhost:3000
+      AUTH_TEST_LOGIN_ENABLE: "true"
+      AUTH_COOKIE_NAME: mp_sid
+      AUTH_SESSION_TTL_DAYS: "7"
     depends_on:
       mongodb:
         condition: service_healthy

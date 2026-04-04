@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { mockAuthRoutes } from '../lib/auth';
 
 // ── Shared mock data ──────────────────────────────────────────────────────────
 
@@ -27,6 +28,7 @@ const mockPoolDetail = {
  * Helper: set up route mocks for pool endpoints.
  */
 async function mockPoolRoutes(page: import('@playwright/test').Page) {
+  await mockAuthRoutes(page);
   await page.route('**/api/pools', async (route) => {
     await route.fulfill({
       status: 200,
@@ -43,6 +45,9 @@ async function mockPoolRoutes(page: import('@playwright/test').Page) {
       contentType: 'application/json',
       body: JSON.stringify(mockPoolDetail),
     });
+  });
+  await page.route('**/api/settings', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
   });
 }
 
@@ -107,7 +112,7 @@ test.describe('Meeting Thinking Indicator', () => {
       (window as unknown as Record<string, unknown>).EventSource = MockEventSource;
     });
 
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('Thinking Test Pool').click();
 
     // Assert: thinking indicator "Đang suy nghĩ..." should be visible
@@ -181,7 +186,7 @@ test.describe('Meeting Thinking Indicator', () => {
       (window as unknown as Record<string, unknown>).EventSource = MockEventSource;
     });
 
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('Thinking Test Pool').click();
 
     // Wait for thinking indicator (isLive=true auto-opens the content)
@@ -259,7 +264,7 @@ test.describe('Meeting Thinking Indicator', () => {
       (window as unknown as Record<string, unknown>).EventSource = MockEventSource;
     });
 
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('Thinking Test Pool').click();
 
     // Thinking indicator should appear during thinking phase
@@ -281,6 +286,10 @@ test.describe('Meeting Thinking Indicator', () => {
     //   T+800ms  Pool API responds → setCurrentPool() → BUG: messages wiped
     //   T+900ms  Assert: typing indicator should STILL be visible
 
+    await mockAuthRoutes(page);
+    await page.route('**/api/settings', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+    });
     await page.route('**/api/pools', async (route) => {
       await route.fulfill({
         status: 200,
@@ -342,7 +351,7 @@ test.describe('Meeting Thinking Indicator', () => {
       (window as unknown as Record<string, unknown>).EventSource = MockEventSource;
     });
 
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('Thinking Test Pool').click();
 
     // Step 1: typing indicator appears from SSE event
@@ -443,7 +452,7 @@ test.describe('Meeting Thinking Indicator', () => {
       (window as unknown as Record<string, unknown>).EventSource = MockEventSource;
     });
 
-    await page.goto('/');
+    await page.goto('/app');
     await page.getByText('Thinking Test Pool').click();
 
     // Wait for final message to render

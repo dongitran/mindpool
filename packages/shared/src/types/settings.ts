@@ -16,7 +16,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  userId: 'default',
+  userId: '',
   defaultModel: 'kimi-k2',
   thinkingBudget: 10,
   autoStartDiscussion: true,

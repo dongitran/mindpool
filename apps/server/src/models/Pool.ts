@@ -59,6 +59,7 @@ export interface SendAgentDoc {
 }
 
 export interface PoolDocument extends Document {
+  userId: string;
   title: string;
   topic: string;
   status: 'setup' | 'active' | 'completed';
@@ -78,6 +79,7 @@ export interface PoolDocument extends Document {
 
 const PoolSchema = new Schema(
   {
+    userId: { type: String, required: true, index: true },
     title: { type: String, required: true },
     topic: { type: String, required: true },
     status: {
@@ -99,7 +101,7 @@ const PoolSchema = new Schema(
   { timestamps: true }
 );
 
-PoolSchema.index({ updatedAt: -1 });
-PoolSchema.index({ status: 1 });
+PoolSchema.index({ userId: 1, updatedAt: -1 });
+PoolSchema.index({ userId: 1, status: 1 });
 
 export const Pool = mongoose.model<PoolDocument>('Pool', PoolSchema);

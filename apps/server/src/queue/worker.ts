@@ -63,6 +63,18 @@ export async function startWorker(): Promise<void> {
       }
 
       logger.info('[Worker] Processing job', { poolId });
+
+      // Check user:deleting flag before processing
+      const { Pool } = await import('../models/Pool.js');
+      const poolDoc = await Pool.findById(poolId).select('userId');
+      if (poolDoc?.userId) {
+        const isDeleting = await redis.exists(`user:deleting:${poolDoc.userId}`);
+        if (isDeleting) {
+          logMeetingInfo(poolId, 'worker_skip_deleting', 'User account being deleted, skip job');
+          continue;
+        }
+      }
+
       logMeetingInfo(poolId, 'worker_job_received', 'Worker picked up meeting job');
       await handleMeetingLoop(poolId);
     } catch (error) {

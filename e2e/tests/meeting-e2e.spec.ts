@@ -17,6 +17,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { setupAuthSession, injectAuthCookies } from '../lib/auth';
 
 // ── SSE helpers ─────────────────────────────────────────────────────────────
 
@@ -45,6 +46,14 @@ test.describe('Full Meeting E2E Flow', () => {
   let conversationId: string;
   let poolId: string;
   let agentIds: string[];
+  let authCookieHeader: string;
+
+  test.beforeAll(async ({ request }) => {
+    if (!process.env.MEETING_E2E) return;
+    // Authenticate via test-login endpoint
+    const { cookieHeader } = await setupAuthSession(request);
+    authCookieHeader = cookieHeader;
+  });
 
   test.beforeEach(() => {
     test.skip(!process.env.MEETING_E2E, 'Set MEETING_E2E=true to run full meeting e2e tests');
@@ -150,11 +159,15 @@ test.describe('Full Meeting E2E Flow', () => {
   });
 
   // ── 4b. Typing indicator visible when joining active meeting ─────────────
-  test('4b. Typing indicator visible when joining active meeting', async ({ page }) => {
+  test('4b. Typing indicator visible when joining active meeting', async ({ page, context }) => {
     test.setTimeout(30_000);
 
+    // Inject auth cookies into browser context
+    const baseUrl = page.url() || process.env.BASE_URL || 'http://localhost:5173';
+    await injectAuthCookies(context, authCookieHeader, baseUrl);
+
     // Navigate to frontend — pool vừa tạo ở test 4 phải xuất hiện trong sidebar
-    await page.goto('/');
+    await page.goto('/app');
 
     // Click vào pool active trong sidebar
     const poolItem = page.getByText('Chiến lược định giá SaaS B2B Việt Nam').first();
@@ -284,8 +297,12 @@ test.describe('Full Meeting E2E Flow', () => {
   });
 
   // ── 7. Agent names persist after page reload (avatar reset bug) ─────────
-  test('7. Agent names should persist after page reload — not reset to MindX', async ({ page, request }) => {
+  test('7. Agent names should persist after page reload — not reset to MindX', async ({ page, context, request }) => {
     test.setTimeout(60_000);
+
+    // Inject auth cookies into browser context
+    const baseUrl = process.env.BASE_URL || 'http://localhost:5173';
+    await injectAuthCookies(context, authCookieHeader, baseUrl);
 
     // 7a. Lấy pool data để biết expected agent names
     const res = await request.get(`/api/pool/${poolId}`);
@@ -300,7 +317,7 @@ test.describe('Full Meeting E2E Flow', () => {
     expect(agentMessages.length, 'Meeting should have agent messages to verify').toBeGreaterThan(0);
 
     // 7b. Mở lại app trên browser (giống user F5 reload)
-    await page.goto('/');
+    await page.goto('/app');
 
     // 7c. Click vào completed meeting trong sidebar
     const meetingItem = page.getByText(poolTitle).first();

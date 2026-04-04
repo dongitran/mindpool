@@ -41,6 +41,10 @@ export function createApiDeployment(
                                     { name: "LLM_RECAP_SYNTHESIS_PROVIDER", value: config.get("llmRecapSynthesisProvider") ?? "kimi" },
                                     { name: "LLM_RECAP_SYNTHESIS_MODEL", value: config.get("llmRecapSynthesisModel") ?? "kimi-k2.5" },
                                     { name: "MINDPOOL_HOST", value: config.require("host") },
+                                    { name: "APP_ORIGIN", value: `https://${config.require("host")}` },
+                                    { name: "AUTH_COOKIE_NAME", value: "mp_sid" },
+                                    { name: "AUTH_SESSION_TTL_DAYS", value: "7" },
+                                    { name: "AUTH_TEST_LOGIN_ENABLE", value: "false" },
                                 ],
                                 resources: {
                                     requests: { cpu: "100m", memory: "256Mi" },

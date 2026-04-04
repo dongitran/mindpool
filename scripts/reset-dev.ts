@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
+import Redis from 'ioredis';
 
 dotenv.config();
 
@@ -15,8 +16,21 @@ async function reset() {
   for (const col of collections) {
     await db.dropCollection(col.name);
   }
+  console.log('All collections dropped.');
 
-  console.log('All collections dropped. Run `pnpm seed` to re-seed.');
+  // Clean up Redis auth keys
+  const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
+  const redisClient = new Redis(redisUrl);
+  const sessionKeys = await redisClient.keys('session:*');
+  const deletingKeys = await redisClient.keys('user:deleting:*');
+  const userSessionKeys = await redisClient.keys('user:sessions:*');
+  const oauthKeys = await redisClient.keys('oauth:state:*');
+  const allKeys = [...sessionKeys, ...deletingKeys, ...userSessionKeys, ...oauthKeys];
+  if (allKeys.length > 0) await redisClient.del(...allKeys);
+  await redisClient.quit();
+  console.log(`Cleared ${allKeys.length} Redis auth keys.`);
+
+  console.log('Run `pnpm seed` to re-seed.');
   await mongoose.disconnect();
 }
 

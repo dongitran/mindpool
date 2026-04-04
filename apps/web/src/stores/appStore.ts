@@ -8,6 +8,7 @@ interface AppState {
   currentMeetingId: string | null;
   initialSetupTopic: string | null;
   error: string | null;
+  pendingReturnTo: string | null;
 
   setScreen: (screen: Screen) => void;
   setCurrentConversation: (id: string | null) => void;
@@ -17,6 +18,7 @@ interface AppState {
   setInitialSetupTopic: (topic: string | null) => void;
   setError: (error: string | null) => void;
   clearError: () => void;
+  setPendingReturnTo: (path: string | null) => void;
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -25,29 +27,31 @@ export const useAppStore = create<AppState>((set) => ({
   currentMeetingId: null,
   initialSetupTopic: null,
   error: null,
+  pendingReturnTo: null,
 
   setScreen: (screen) => {
     set({ currentScreen: screen });
-    if ((screen === 'welcome' || screen === 'history' || screen === 'settings') && window.location.pathname !== '/') {
-      history.pushState(null, '', '/');
+    if (['welcome', 'history', 'settings'].includes(screen)) {
+      history.pushState(null, '', '/app');
     }
   },
   setCurrentConversation: (id) => {
     set({ currentConversationId: id });
-    if (id) history.replaceState(null, '', `/chat/${id}`);
+    if (id) history.replaceState(null, '', `/app/chat/${id}`);
   },
   setCurrentMeeting: (id) => set({ currentMeetingId: id }),
   navigateToMeeting: (meetingId) => {
     set({ currentScreen: 'meeting', currentMeetingId: meetingId });
-    const target = `/meeting/${meetingId}`;
+    const target = `/app/meeting/${meetingId}`;
     if (window.location.pathname !== target) history.pushState(null, '', target);
   },
   navigateToSetup: (conversationId) => {
     set({ currentScreen: 'setup', currentConversationId: conversationId || null });
-    const target = conversationId ? `/chat/${conversationId}` : '/chat/new';
+    const target = conversationId ? `/app/chat/${conversationId}` : '/app/chat/new';
     if (window.location.pathname !== target) history.pushState(null, '', target);
   },
   setInitialSetupTopic: (topic) => set({ initialSetupTopic: topic }),
   setError: (error) => set({ error }),
   clearError: () => set({ error: null }),
+  setPendingReturnTo: (path) => set({ pendingReturnTo: path }),
 }));

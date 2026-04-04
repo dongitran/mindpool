@@ -19,3 +19,6 @@ export type { LLMLogDocument } from './LLMLog';
 export { MeetingLog } from './MeetingLog';
 export type { MeetingLogDocument, MeetingEvent, MeetingLogLevel } from './MeetingLog';
 
+export { User } from './User';
+export type { UserDocument } from './User';
+

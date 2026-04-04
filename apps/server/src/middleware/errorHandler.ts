@@ -22,6 +22,14 @@ export class ApiError extends Error {
   static conflict(message = 'Conflict') {
     return new ApiError(409, message, 'CONFLICT');
   }
+
+  static unauthorized(message = 'Authentication required') {
+    return new ApiError(401, message, 'UNAUTHORIZED');
+  }
+
+  static tooManyRequests(message = 'Too many requests') {
+    return new ApiError(429, message, 'TOO_MANY_REQUESTS');
+  }
 }
 
 export function errorHandler(

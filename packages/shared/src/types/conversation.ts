@@ -26,6 +26,7 @@ export interface ConversationMessage {
 
 export interface Conversation {
   _id: string;
+  userId?: string;
   title: string;
   sub: string;
   messages: ConversationMessage[];

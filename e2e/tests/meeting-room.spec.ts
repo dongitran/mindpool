@@ -1,7 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { mockAuthRoutes } from '../lib/auth';
 
 test.describe('Meeting Room - Event Driven States', () => {
   test('should mock SSE stream and assert realistic DOM updates', async ({ page }) => {
+    // 0. Mock auth routes
+    await mockAuthRoutes(page);
+
     // 1. Mock global list endpoints for the Sidebar
     await page.route('**/api/pools', async (route) => {
       await route.fulfill({
@@ -18,6 +22,14 @@ test.describe('Meeting Room - Event Driven States', () => {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ items: [], nextCursor: null }),
+      });
+    });
+
+    await page.route('**/api/settings', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({}),
       });
     });
 
@@ -86,8 +98,8 @@ test.describe('Meeting Room - Event Driven States', () => {
       (window as any).EventSource = MockEventSource;
     }, ssePayload);
 
-    // 4. Navigate to the root to load the app (WelcomeScreen + Sidebar)
-    await page.goto('/');
+    // 4. Navigate to the app to load the app (WelcomeScreen + Sidebar)
+    await page.goto('/app');
 
     // 5. Click the meeting item in the Sidebar to navigate to MeetingScreen
     await page.getByText('Mock Testing Pool').click();

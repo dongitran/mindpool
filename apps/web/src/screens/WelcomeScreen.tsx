@@ -1,17 +1,11 @@
 import { useAppStore } from '../stores/appStore';
+import { TOPIC_PILLS } from '../constants/topicPills';
 
 const FEATURES = [
   { icon: '🙋', title: 'Raise Hand Queue', desc: 'Agents tự đăng ký phát biểu, không ai nói cùng lúc' },
   { icon: '🗺', title: 'Mindmap View', desc: 'Visualize cuộc thảo luận thành sơ đồ tư duy trực quan' },
   { icon: '⚡', title: 'Smart Setup', desc: 'AI gợi ý agent phù hợp nhất cho từng chủ đề của bạn' },
   { icon: '📋', title: 'Auto Recap', desc: 'Tổng hợp kết luận và action items sau mỗi meeting' },
-];
-
-const TOPIC_PILLS = [
-  { icon: '📱', label: 'Nên build mobile app không?' },
-  { icon: '💼', label: 'Pricing strategy cho SaaS' },
-  { icon: '🏗', label: 'Review system architecture' },
-  { icon: '👥', label: 'Chiến lược tuyển dụng' },
 ];
 
 export function WelcomeScreen() {

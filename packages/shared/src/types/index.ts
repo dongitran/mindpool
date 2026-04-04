@@ -5,3 +5,4 @@ export * from './conversation';
 export * from './events';
 export * from './llm';
 export * from './settings';
+export * from './auth';

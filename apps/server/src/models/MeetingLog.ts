@@ -23,7 +23,8 @@ export type MeetingEvent =
   | 'wrapup_error'
   | 'meeting_completed'
   | 'user_message'
-  | 'zombie_recovery';
+  | 'zombie_recovery'
+  | 'worker_skip_deleting';
 
 export type MeetingLogLevel = 'info' | 'warn' | 'error';
 
@@ -45,7 +46,7 @@ const MEETING_EVENTS: MeetingEvent[] = [
   'relevance_check', 'agent_queued',
   'stop_signal_detected', 'force_round_robin', 'max_empty_rounds',
   'wrapup_start', 'wrapup_complete', 'wrapup_error', 'meeting_completed',
-  'user_message', 'zombie_recovery',
+  'user_message', 'zombie_recovery', 'worker_skip_deleting',
 ];
 
 const MeetingLogSchema = new Schema(

@@ -133,13 +133,25 @@ export function useSSE(poolId: string | null) {
         }
       };
 
-      es.onerror = () => {
+      es.onerror = async () => {
         es.close();
         reconnectCountRef.current += 1;
         if (reconnectCountRef.current > MAX_RECONNECT) {
           useAppStore.getState().setError('Mất kết nối với server. Vui lòng tải lại trang.');
           return;
         }
+
+        // Check session before reconnect — stop if expired
+        try {
+          const session = await api.getAuthSession();
+          if (session.status === 'anonymous') {
+            useMeetingStore.getState().setSessionExpired(true);
+            return;
+          }
+        } catch {
+          // Network error — try reconnect anyway
+        }
+
         // Exponential backoff: 3s, 6s, 12s, 24s... capped at 30s
         const delay = Math.min(3000 * Math.pow(2, reconnectCountRef.current - 1), 30000);
         setTimeout(() => {

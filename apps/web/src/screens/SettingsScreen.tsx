@@ -1,7 +1,11 @@
+import { useState } from 'react';
 import { useSettingsStore } from '../stores/settingsStore';
+import { useAuthStore } from '../stores/authStore';
 import { Toggle } from '../components/ui/Toggle';
 import { Slider } from '../components/ui/Slider';
 import { Button } from '../components/ui/Button';
+import { Dialog } from '../components/ui/Dialog';
+import { api } from '../lib/api';
 
 const MODELS = [
   { id: 'kimi-k2', name: 'Kimi K2', desc: 'Cân bằng tốc độ & chất lượng · Recommended', tag: 'Active' },
@@ -13,6 +17,39 @@ const ACCENT_COLORS = ['#3dffc0', '#8b7cf8', '#ffc46b', '#ff6b9d', '#6bb5ff'];
 
 export function SettingsScreen() {
   const settings = useSettingsStore();
+  const user = useAuthStore((s) => s.user);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+
+  const performLogout = async () => {
+    await api.logout();
+    const { useAuthStore } = await import('../stores/authStore');
+    useAuthStore.getState().setAnonymous();
+    const { queryClient } = await import('../main');
+    queryClient.clear();
+    window.history.pushState(null, '', '/');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  const performDeleteAccount = async () => {
+    setDeleteLoading(true);
+    try {
+      await api.deleteAccount();
+      const { useAuthStore } = await import('../stores/authStore');
+      useAuthStore.getState().setAnonymous();
+      const { queryClient } = await import('../main');
+      queryClient.clear();
+      window.history.pushState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } catch {
+      setDeleteLoading(false);
+    }
+  };
+
+  const initials = user?.name
+    ? user.name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
+    : '??';
 
   const selectAccent = (color: string) => {
     settings.updateSetting('accentColor', color);
@@ -41,16 +78,20 @@ export function SettingsScreen() {
       <Section title="👤 Profile">
         <div className="bg-surface-1 border border-border rounded overflow-hidden">
           <div className="flex items-center gap-3.5 p-4 px-[18px]">
-            <div className="w-11 h-11 rounded-full bg-gradient-to-br from-accent to-purple flex items-center justify-center text-sm font-bold text-bg flex-shrink-0">
-              DT
-            </div>
+            {user?.avatarUrl ? (
+              <img src={user.avatarUrl} alt="" className="w-11 h-11 rounded-full flex-shrink-0" referrerPolicy="no-referrer" />
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-gradient-to-br from-accent to-purple flex items-center justify-center text-sm font-bold text-bg flex-shrink-0">
+                {initials}
+              </div>
+            )}
             <div className="flex-1">
-              <div className="text-sm font-semibold text-text">Đông Trần</div>
+              <div className="text-sm font-semibold text-text">{user?.name || 'User'}</div>
               <div className="text-[11.5px] text-text-muted mt-0.5">
-                dong@mindpool.ai
+                {user?.email || ''}
               </div>
             </div>
-            <Button variant="outline" size="sm">Edit Profile</Button>
+            <Button variant="outline" size="sm" onClick={() => setShowLogoutConfirm(true)}>Logout</Button>
           </div>
         </div>
       </Section>
@@ -252,10 +293,36 @@ export function SettingsScreen() {
                 Xoá toàn bộ dữ liệu, không thể khôi phục
               </div>
             </div>
-            <Button variant="danger" size="sm">Delete</Button>
+            <Button variant="danger" size="sm" onClick={() => setShowDeleteConfirm(true)}>Delete</Button>
           </div>
         </div>
       </Section>
+
+      {/* Logout Confirmation */}
+      <Dialog open={showLogoutConfirm} onClose={() => setShowLogoutConfirm(false)} title="Logout">
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-text">Are you sure you want to logout?</p>
+          <div className="flex gap-2 justify-end">
+            <Button variant="outline" size="sm" onClick={() => setShowLogoutConfirm(false)}>Cancel</Button>
+            <Button variant="danger" size="sm" onClick={performLogout}>Logout</Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Delete Account Confirmation */}
+      <Dialog open={showDeleteConfirm} onClose={() => setShowDeleteConfirm(false)} title="Delete Account">
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-text">
+            This will permanently delete all your data including pools, conversations, and settings. This action cannot be undone.
+          </p>
+          <div className="flex gap-2 justify-end">
+            <Button variant="outline" size="sm" onClick={() => setShowDeleteConfirm(false)}>Cancel</Button>
+            <Button variant="danger" size="sm" onClick={performDeleteAccount} disabled={deleteLoading}>
+              {deleteLoading ? 'Deleting...' : 'Delete Account'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
 
       <div className="h-10" />
     </div>

@@ -6,6 +6,7 @@ import { parseCursorFilter, buildCursor } from '../lib/pagination';
 export function mapPoolDocToShared(doc: PoolDocument): SharedPool {
   return {
     _id: doc._id.toString(),
+    userId: doc.userId,
     title: doc.title,
     topic: doc.topic,
     status: doc.status,
@@ -53,7 +54,8 @@ export function buildPoolService({
     async createPool(
       topic: string,
       agentIds: string[],
-      conversationId: string
+      conversationId: string,
+      userId: string
     ): Promise<SharedPool> {
       // Fetch agent docs to build AgentRef array
       const agentDocs = await Agent.find({ _id: { $in: agentIds } });
@@ -67,6 +69,7 @@ export function buildPoolService({
       }));
 
       const pool = await Pool.create({
+        userId,
         title: topic.slice(0, 60),
         topic,
         status: 'active',
@@ -93,9 +96,9 @@ export function buildPoolService({
       return Pool.findById(id).populate('messages');
     },
 
-    async listPools(opts?: { limit?: number; cursor?: string }) {
+    async listPools(opts?: { limit?: number; cursor?: string; userId?: string }) {
       const limit = opts?.limit ?? 20;
-      const filter = parseCursorFilter(opts?.cursor);
+      const filter = { ...parseCursorFilter(opts?.cursor), ...(opts?.userId ? { userId: opts.userId } : {}) };
       const items = await Pool.find(filter).sort({ updatedAt: -1, _id: -1 }).limit(limit + 1);
       const hasMore = items.length > limit;
       if (hasMore) items.pop();

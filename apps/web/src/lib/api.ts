@@ -1,17 +1,45 @@
-import type { Pool, Conversation, ConversationAgentSuggestion } from '@mindpool/shared';
+import type { Pool, Conversation, ConversationAgentSuggestion, AuthUser } from '@mindpool/shared';
 
 const API_BASE = '/api';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${url}`, {
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     ...options,
   });
-  if (!res.ok) throw new Error(`API Error: ${res.status}`);
+  if (!res.ok) {
+    if (res.status === 401) {
+      const { useAuthStore } = await import('../stores/authStore');
+      useAuthStore.getState().handleUnauthorized();
+      throw new Error('Unauthorized');
+    }
+    let message = `API Error: ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.error?.message) message = body.error.message;
+    } catch { /* ignore */ }
+    throw new Error(message);
+  }
   return res.json();
 }
 
 export const api = {
+  // Auth
+  getAuthConfig: () =>
+    request<{ enabled: boolean; googleClientId?: string }>('/auth/config'),
+  getAuthSession: () =>
+    request<{ status: 'authenticated' | 'anonymous'; user?: AuthUser }>('/auth/session'),
+  logout: () =>
+    request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
+  deleteAccount: () =>
+    request<{ ok: boolean }>('/auth/account', { method: 'DELETE' }),
+  exchangeGoogleToken: (credential: string) =>
+    request<{ user: AuthUser }>('/auth/google/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    }),
+
   // Conversations
   createConversation: () =>
     request<Conversation>('/conversations', { method: 'POST' }),
@@ -37,9 +65,17 @@ export const api = {
     const res = await fetch(`${API_BASE}/conversations/${id}/message`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ content }),
     });
-    if (!res.ok) throw new Error(`API Error: ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 401) {
+        const { useAuthStore } = await import('../stores/authStore');
+        useAuthStore.getState().handleUnauthorized();
+        throw new Error('Unauthorized');
+      }
+      throw new Error(`API Error: ${res.status}`);
+    }
     if (!res.body) throw new Error('No response body');
 
     const reader = res.body.getReader();

@@ -12,6 +12,11 @@ import { poolRouter } from '../../routes/pool';
 // We need a minimal app for supertest
 const app = express();
 app.use(express.json());
+// Inject mock user for auth-protected routes
+app.use((req, _res, next) => {
+  req.user = { id: 'test-user-id', email: 'test@test.com', name: 'Test User', avatarUrl: '' };
+  next();
+});
 app.use('/', poolRouter);
 
 // Add error handler just to log for testing
@@ -47,7 +52,7 @@ vi.mock('../../services/mindx.service', () => {
 vi.mock('../../di', () => {
     return {
         poolService: {
-            getPool: vi.fn().mockResolvedValue({ _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', title: 'Test Pool', status: 'active', agents: [{ _id: 'agent-1' }] }),
+            getPool: vi.fn().mockResolvedValue({ _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', title: 'Test Pool', status: 'active', agents: [{ _id: 'agent-1' }], userId: 'test-user-id' }),
             createUserMessage: vi.fn().mockResolvedValue({ _id: 'cccccccccccccccccccccccc', content: 'hello', timestamp: new Date() }),
             addMessage: vi.fn().mockResolvedValue({ _id: 'cccccccccccccccccccccccc', content: 'hello', timestamp: new Date() }),
         },

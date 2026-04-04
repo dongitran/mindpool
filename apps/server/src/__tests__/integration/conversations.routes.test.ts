@@ -12,6 +12,7 @@ const { mockConversation, mockGenerateTitle, mockSuggestAgents, mockLlmChat, moc
     messages: [{ type: 'bot', time: '10:00', content: 'Hello greeting' }],
     save: mockSave,
     _id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+    userId: 'test-user-id',
   };
   return {
     mockConversation,
@@ -57,6 +58,11 @@ import { conversationsRouter } from '../../routes/conversations';
 
 const app = express();
 app.use(express.json());
+// Inject mock user for auth-protected routes
+app.use((req, _res, next) => {
+  req.user = { id: 'test-user-id', email: 'test@test.com', name: 'Test User', avatarUrl: '' };
+  next();
+});
 app.use('/', conversationsRouter);
 
 app.use((err: unknown, _req: unknown, res: express.Response, _next: unknown) => {

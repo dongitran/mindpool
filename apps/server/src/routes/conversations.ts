@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Conversation, Agent } from '../models';
+import { Conversation, Agent, Pool } from '../models';
 import { llmRouter, analyzeTopicAndSuggestAgents, generateConversationTitle } from '../services/mindx.service';
 import { parseSSEStream } from '../llm/stream-parser';
 import type { ChatMessage } from '@mindpool/shared';
@@ -21,6 +21,7 @@ router.post('/', validate(createConversationSchema), async (req, res, next) => {
     const now = new Date().toISOString();
 
     const conversation = await Conversation.create({
+      userId: req.user!.id,
       title: title || 'Cuộc trò chuyện mới',
       sub: '',
       messages: [
@@ -43,7 +44,7 @@ router.get('/', async (req, res, next) => {
   try {
     const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 20, 1), 100);
     const cursor = req.query.cursor as string | undefined;
-    const filter = parseCursorFilter(cursor);
+    const filter = { ...parseCursorFilter(cursor), userId: req.user!.id };
     const items = await Conversation.find(filter)
       .sort({ updatedAt: -1, _id: -1 })
       .limit(limit + 1)
@@ -64,7 +65,7 @@ router.get('/', async (req, res, next) => {
 router.get('/:id', validateObjectId(), async (req, res, next) => {
   try {
     const conversation = await Conversation.findById(req.params.id);
-    if (!conversation) throw ApiError.notFound('Conversation not found');
+    if (!conversation || conversation.userId !== req.user!.id) throw ApiError.notFound('Conversation not found');
     res.json(conversation);
   } catch (error) {
     next(error);
@@ -75,7 +76,7 @@ router.get('/:id', validateObjectId(), async (req, res, next) => {
 router.post('/:id/message', validateObjectId(), validate(sendConversationMessageSchema), async (req, res, next) => {
   try {
     const conversation = await Conversation.findById(req.params.id);
-    if (!conversation) throw ApiError.notFound('Conversation not found');
+    if (!conversation || conversation.userId !== req.user!.id) throw ApiError.notFound('Conversation not found');
 
     // Try to generate title if still using default — retries every exchange until context is sufficient
     const needsTitle = conversation.title === 'Cuộc trò chuyện mới';
@@ -358,7 +359,13 @@ router.patch('/:id/link-meeting', validateObjectId(), async (req, res, next) => 
     }
 
     const conversation = await Conversation.findById(req.params.id);
-    if (!conversation) throw ApiError.notFound('Conversation not found');
+    if (!conversation || conversation.userId !== req.user!.id) throw ApiError.notFound('Conversation not found');
+
+    // Verify pool ownership too
+    if (meetingId) {
+      const poolDoc = await Pool.findById(meetingId);
+      if (!poolDoc || poolDoc.userId !== req.user!.id) throw ApiError.notFound('Pool not found');
+    }
 
     const messages = conversation.messages as unknown as Array<Record<string, unknown>>;
     const msgIndex = messages.findIndex((m) => m.btnId === btnId);

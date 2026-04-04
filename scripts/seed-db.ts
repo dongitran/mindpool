@@ -17,24 +17,11 @@ const BUILT_IN_AGENTS = [
   { name: "Devil's Advocate", icon: '😈', specialty: 'Challenge mọi assumption', systemPrompt: "You are the Devil's Advocate. Your job is to challenge every assumption, find weaknesses in arguments, and stress-test ideas. Always ask: 'Tại sao cái này sẽ fail?' Be constructively critical.", personality: { directness: 1.0, creativity: 0.6, skepticism: 1.0 }, signatureQuestion: 'Tại sao cái này sẽ fail?', isCustom: false },
 ];
 
-const DEFAULT_SETTINGS = {
-  userId: 'default',
-  defaultModel: 'kimi-k2',
-  thinkingBudget: 10,
-  autoStartDiscussion: true,
-  showThinkingDefault: false,
-  mindxEnabled: true,
-  autoRecap: true,
-  maxAgentsPerPool: 6,
-  compactSidebar: false,
-  accentColor: '#3dffc0',
-  apiKeys: {},
-};
+// Settings are now per-user (created on first login), no default needed
 
 async function upsert() {
   const db = mongoose.connection.db!;
   const agentsCol = db.collection('agents');
-  const settingsCol = db.collection('settings');
 
   // Upsert agents by name — idempotent
   const result = await agentsCol.bulkWrite(
@@ -48,14 +35,6 @@ async function upsert() {
   );
   console.log(`Agents: ${result.upsertedCount} inserted, ${result.modifiedCount} updated, ${result.matchedCount} matched`);
 
-  // Upsert default settings
-  await settingsCol.updateOne(
-    { userId: 'default' },
-    { $set: { ...DEFAULT_SETTINGS, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
-    { upsert: true }
-  );
-  console.log('Settings: upserted default');
-
   const total = await agentsCol.countDocuments();
   console.log(`Total agents in DB: ${total}`);
 }
@@ -63,8 +42,7 @@ async function upsert() {
 async function clear() {
   const db = mongoose.connection.db!;
   const agentsResult = await db.collection('agents').deleteMany({});
-  const settingsResult = await db.collection('settings').deleteMany({});
-  console.log(`Cleared: ${agentsResult.deletedCount} agents, ${settingsResult.deletedCount} settings`);
+  console.log(`Cleared: ${agentsResult.deletedCount} agents`);
 }
 
 async function seed() {

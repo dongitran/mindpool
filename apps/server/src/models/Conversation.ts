@@ -32,6 +32,7 @@ const ConversationMessageSchema = new Schema(
 );
 
 export interface ConversationDocument extends Document {
+  userId: string;
   title: string;
   sub: string;
   messages: typeof ConversationMessageSchema[];
@@ -41,6 +42,7 @@ export interface ConversationDocument extends Document {
 
 const ConversationSchema = new Schema(
   {
+    userId: { type: String, required: true, index: true },
     title: { type: String, required: true },
     sub: { type: String, default: '' },
     messages: [ConversationMessageSchema],
@@ -48,7 +50,7 @@ const ConversationSchema = new Schema(
   { timestamps: true }
 );
 
-ConversationSchema.index({ updatedAt: -1 });
+ConversationSchema.index({ userId: 1, updatedAt: -1 });
 
 export const Conversation = mongoose.model<ConversationDocument>(
   'Conversation',

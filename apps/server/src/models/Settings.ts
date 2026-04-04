@@ -75,7 +75,7 @@ export function maskApiKey(key: string): string {
 }
 
 const SettingsSchema = new Schema({
-  userId: { type: String, unique: true, default: 'default' },
+  userId: { type: String, unique: true, required: true },
   defaultModel: { type: String, default: 'kimi-k2' },
   thinkingBudget: { type: Number, default: 8000 },
   autoStartDiscussion: { type: Boolean, default: true },

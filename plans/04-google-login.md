@@ -144,6 +144,7 @@ Thêm `User` model trong server với:
 - `pool.service.ts`: các method `createPool`, `listPools`, `getPool` cần nhận thêm parameter `userId` và filter theo đó.
 - `conversations.ts` route: `Conversation.find(filter)` cần thêm `{ userId: req.user.id }` vào filter.
 - `settings.ts` route: thay `userId: 'default'` bằng `req.user.id`.
+- `conversations.ts` route `PATCH /:id/link-meeting`: phải verify cả `conversation.userId === req.user.id` lẫn `Pool.findById(meetingId).userId === req.user.id` trước khi link. Hiện tại (line 360) chỉ check conversation exists, không check ownership của cả hai phía.
 
 **Quy tắc CREATE operations (QUAN TRỌNG):**
 - Tất cả CREATE endpoints PHẢI set `userId: req.user.id` trên document mới. Cụ thể:
@@ -189,6 +190,8 @@ Khi user chọn "Xóa tài khoản" trong Settings:
 
 **Race condition protection:** Step 0 (set deleting flag) ngăn worker tạo orphaned messages. Worker check: `if (await redis.exists('user:deleting:' + pool.userId)) return;` trước khi generate agent response. Flag có TTL 5 phút để tự cleanup nếu cascade fail giữa chừng.
 
+**Lưu ý thêm về zombie recovery:** `recoverZombiePools()` trong `worker.ts` query pools có `status: 'active'`. Vì cascade delete (step 2) đặt active pools về `'completed'` trước khi xóa Pool document, zombie recovery sẽ không re-enqueue pool đang bị xóa. Behavior đúng, không cần thêm check trong `recoverZombiePools()`.
+
 **SSE connection cleanup:** Nếu user đang có active SSE connection khi xóa account, connection vẫn mở tạm thời. Khi heartbeat/reconnect xảy ra, session đã bị clear nên auth check fail → rơi vào flow 6.8A (session expired banner). Không cần force-close SSE từ server side.
 
 Endpoint: `DELETE /api/auth/account` (protected, cần auth).
@@ -228,6 +231,15 @@ TTL:   AUTH_SESSION_TTL_DAYS * 86400 giây (mặc định 7 ngày = 604800 giây
 
 **Concurrent sessions:** Cho phép. Mỗi login tạo session ID mới, không invalidate session cũ. Một user có thể có nhiều session trên nhiều thiết bị.
 
+**Reverse index cho session lookup:**
+Khi tạo session, ngoài key `session:{sessionId}`, cũng lưu vào reverse index:
+- `Key: user:sessions:{userId}` (Redis Set) — thêm sessionId vào set với `SADD`.
+- TTL: không cần set TTL riêng trên set — entry stale (session đã hết hạn) sẽ harmless vì lookup lúc xóa account sẽ skip key không tồn tại.
+
+Khi xóa account (4.6 step 8): dùng `SMEMBERS user:sessions:{userId}` → xóa từng `session:{sessionId}` → xóa `user:sessions:{userId}` set. O(N_sessions_of_user) thay vì scan O(N_all_keys).
+
+Khi logout đơn lẻ: `SREM user:sessions:{userId} {sessionId}` sau khi xóa `session:{sessionId}`.
+
 ### 5.2A Cấu hình cookie chi tiết
 
 | Attribute | Development | Production |
@@ -255,7 +267,7 @@ Thứ tự middleware trong `index.ts`:
 6. Health check routes (/health, /api/health)   ← DI CHUYỂN LÊN, trước auth
 7. Auth rate limiters (xem 5.8)       ← MỚI
 8. Auth routes mount (/api/auth)      ← MỚI, PUBLIC
-9. Auth middleware                    ← MỚI, inject req.user hoặc trả 401
+9. Auth middleware                    ← MỚI, inject req.user hoặc trả 401 (dùng ApiError.unauthorized())
 10. Protected routes mount (/api/conversations, /api/pool, /api/pools, /api/settings, /api/stream)
 11. Error handler
 ```
@@ -574,6 +586,7 @@ Khi user cần đăng nhập (click topic pill khi anonymous, hoặc navigate v�
 - Network error: "Không thể kết nối. Vui lòng thử lại."
 - Google token reject: "Xác thực thất bại. Vui lòng thử lại."
 - Email conflict (409 từ server): "Email này đã được đăng ký bởi tài khoản Google khác."
+- Rate limit (429 từ server): "Quá nhiều lần thử. Vui lòng thử lại sau ít phút." (parse `Retry-After` header nếu có để hiển thị countdown cụ thể).
 
 **Hành vi:**
 - Mở: set `isAuthPromptOpen = true` trong `authStore`.
@@ -624,6 +637,7 @@ Sau lần đăng nhập đầu tiên, user chưa có conversation hay meeting n�
 - Thêm nút logout.
 - Biến settings thành server-authoritative.
 - Không giữ một localStorage persisted blob chung cho mọi account.
+- **API Keys section:** Input fields hiện không có handlers (không có `value`, `onChange`, button `onClick`). Cần wire các inputs vào `settingsStore.apiKeys`, implement "Reveal" (toggle `type="password"/"text"`), và implement "Save" (call `PUT /api/settings`). Behavior: save từng key riêng lẻ (không batch save tất cả settings). Validation: không cho phép save key rỗng.
 
 ### 6.6A Profile trong SettingsScreen
 
@@ -654,8 +668,28 @@ Vì `settingsStore` đã chuyển sang in-memory (không persist localStorage), 
   - Clear React Query cache (`queryClient.clear()`)
   - Reset app state, meeting state, settings state
   - Quay về landing `/`
-- Tạo response interceptor: nếu bất kỳ API nào trả 401, trigger flow trên.
-- **Parse error body cho auth errors:** Hiện tại `request()` throw `new Error('API Error: ${res.status}')` và mất error body. Cần parse JSON body cho 4xx errors để hiển thị thông báo cụ thể (VD: 409 conflict → "Email này đã được đăng ký bởi tài khoản Google khác").
+- **401 interceptor — implement tại `api.ts`:** Trong function `request()`, sau dòng `res.ok` check, nếu `res.status === 401` → gọi `useAuthStore.getState().handleUnauthorized()`. Action `handleUnauthorized()` trong `authStore`: clear user state → gọi `queryClient.clear()` (export `queryClient` từ `main.tsx` hoặc dùng singleton) → navigate về `/`. Cập nhật tương tự cho `sendConversationMessageStream()`.
+- **QueryClient config trong `main.tsx`:** Thêm `defaultOptions` để disable retry trên 401:
+  ```typescript
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: (failureCount, error) => !(error instanceof Error && error.message === 'Unauthorized') },
+    },
+  });
+  ```
+- **Parse error body pattern cho `request()` trong `api.ts`:** Hiện tại `request()` throw `new Error('API Error: ${res.status}')` và mất error body. Cần thay bằng:
+  ```typescript
+  if (!res.ok) {
+    if (res.status === 401) { /* 401 handler (xem trên) */ }
+    let message = `API Error: ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.error?.message) message = body.error.message;
+    } catch { /* bỏ qua nếu body không phải JSON */ }
+    throw new Error(message);
+  }
+  ```
+  Cập nhật tương tự cho `sendConversationMessageStream()` line 42. Error format từ server: `{ error: { message: string, code: string } }` (theo `errorHandler.ts`).
 
 ### 6.7A Mobile Auth — Popup Fallback
 
@@ -758,6 +792,7 @@ Khi user nhấn "Xóa tài khoản" trong SettingsScreen:
 - CTA button phải có accessible name rõ ràng.
 - Contrast ratio tối thiểu 4.5:1 cho text (WCAG AA).
 - Focus visible cho tất cả interactive elements.
+- **Focus trap:** Khi modal/bottom sheet mở (auth prompt, logout confirm, delete account), focus phải trapped bên trong — Tab key không thoát ra ngoài modal. ESC đóng modal và trả focus về trigger element. Implement bằng `useEffect` + manual focus trap pattern hoặc thư viện `focus-trap-react` (optional dependency).
 - Heading hierarchy: h1 → h2 → h3 (không skip level).
 
 **Animation:**
@@ -819,6 +854,17 @@ Reset rollout:
 - `seed-db.ts` không được tạo global default settings nữa.
 - Script chỉ upsert built-in agents.
 - Xóa code liên quan đến `userId: 'default'` trong seed script.
+
+**Reset script cần clear Redis session keys:** `scripts/reset-dev.ts` hiện chỉ drop MongoDB collections. Cần bổ sung connect Redis và clear auth-related keys:
+```typescript
+// Clear auth session keys, reverse indexes, và deleting flags
+const sessionKeys = await redis.keys('session:*');
+const deletingKeys = await redis.keys('user:deleting:*');
+const userSessionKeys = await redis.keys('user:sessions:*');
+const allKeys = [...sessionKeys, ...deletingKeys, ...userSessionKeys];
+if (allKeys.length > 0) await redis.del(...allKeys);
+```
+Script cần thêm Redis connection (tạo standalone `ioredis` client, không import từ server lib vì standalone script).
 
 ### 8.6 Docker Compose auth config
 
@@ -1113,13 +1159,15 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - `apps/server/src/config/index.ts` — Thêm auth env vars vào Zod schema (bao gồm `AUTH_BYPASS`)
 - `apps/server/src/index.ts` — Thêm cookie-parser, tách publicApiRouter/protectedApiRouter, di chuyển health checks lên trước auth middleware, thêm auth rate limiters
 - `apps/server/src/routes/index.ts` — Tách thành `publicApiRouter` + `protectedApiRouter` (xem 5.2B)
-- `apps/server/src/routes/conversations.ts` — Filter by `req.user.id` cho reads VÀ set `userId` cho creates
+- `apps/server/src/routes/conversations.ts` — Filter by `req.user.id` cho reads VÀ set `userId` cho creates. **Lưu ý thêm:** `PATCH /:id/link-meeting` (line 352-378) hiện không có ownership check — phải verify cả `conversation.userId` lẫn `Pool.findById(meetingId).userId` đều === `req.user.id` trước khi link.
 - `apps/server/src/routes/pool.ts` — Filter by `req.user.id` cho reads VÀ pass `userId` cho creates
 - `apps/server/src/routes/settings.ts` — Thay `userId: 'default'` bằng `req.user.id`
 - `apps/server/src/routes/stream.ts` — Verify pool ownership trước khi mở SSE
 - `apps/server/src/services/pool.service.ts` — Thêm `userId` parameter vào `createPool`, `listPools`, `getPool`. Cập nhật `mapPoolDocToShared` để include `userId`.
 - `apps/server/src/queue/worker.ts` — Thêm check `user:deleting:{userId}` Redis key trước khi process job (xem 4.6)
+- `apps/server/src/middleware/errorHandler.ts` — Thêm `static unauthorized()` và `static tooManyRequests()` vào class `ApiError` (hiện chỉ có `notFound`, `badRequest`, `conflict`)
 - `apps/server/src/di.ts` — Cập nhật nếu cần
+- `apps/server/vitest.setup.ts` — Thêm mock auth env vars (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `APP_ORIGIN`, `AUTH_TEST_LOGIN_ENABLE`) — PHẢI thêm trước khi sửa config schema, nếu không tất cả tests sẽ crash khi Zod validate
 - `apps/server/package.json` — Thêm `google-auth-library`, `cookie-parser`, `@types/cookie-parser` (devDep)
 - `.env.example` — Thêm auth env vars
 - `scripts/seed-db.ts` — Xoá default settings seeding
@@ -1131,6 +1179,7 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - Existing endpoints trả 401 khi không có cookie
 - **Update TẤT CẢ existing integration tests** (`conversations.routes.test.ts`, `pool.routes.test.ts`, v.v.): mock auth hoặc dùng test-login trước khi gọi protected endpoints. Tests hiện tại KHÔNG có auth → sẽ nhận 401 ngay lập tức.
 - `pnpm typecheck` pass (verify `express.d.ts` type extension hoạt động)
+- **`vitest.setup.ts` phải có mock auth env vars** (`GOOGLE_CLIENT_ID=test-client-id`, `GOOGLE_CLIENT_SECRET=test-secret`, `APP_ORIGIN=http://localhost:3000`, `AUTH_TEST_LOGIN_ENABLE=true`) — nếu thiếu, Zod schema validation sẽ crash toàn bộ test suite
 
 ### Phase 4B — Frontend Auth + Landing
 
@@ -1142,7 +1191,8 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - `apps/web/src/components/landing/HeroSection.tsx`
 - `apps/web/src/components/landing/FeaturesSection.tsx`
 - `apps/web/src/components/landing/HowItWorksSection.tsx`
-- `apps/web/src/components/auth/AuthPanel.tsx` — Login modal/bottom sheet
+- `apps/web/src/components/ui/Dialog.tsx` — Reusable dialog/modal wrapper dùng chung cho auth prompt, logout confirm, delete account confirm
+- `apps/web/src/components/auth/AuthPanel.tsx` — Login modal/bottom sheet. Bao gồm cả Modal (desktop) và Bottom Sheet (mobile) logic trong cùng 1 component, dùng breakpoint detection (`window.innerWidth < 768` hoặc `useMediaQuery`) để switch layout — KHÔNG tách thành 2 file riêng
 
 **Files sửa:**
 - `apps/web/src/App.tsx` — Auth bootstrap, route gating, layout split (landing vs app shell), AnimatePresence transition (xem 6.2B)
@@ -1152,7 +1202,7 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - `apps/web/src/stores/settingsStore.ts` — Xoá `zustand/persist`, chuyển sang server-sync
 - `apps/web/src/hooks/useApiQueries.ts` — Thêm `enabled: isAuthenticated` gate
 - `apps/web/src/hooks/useSSE.ts` — Check session trước reconnect
-- `apps/web/src/screens/SettingsScreen.tsx` — Google profile, logout button, delete account dialog (xem 6.9A)
+- `apps/web/src/screens/SettingsScreen.tsx` — Google profile, logout button, delete account dialog (xem 6.9A). **Lưu ý thêm:** API Keys section (lines 186-209) hiện không có handlers (`value`, `onChange`, button `onClick` đều thiếu) — cần wire inputs vào `settingsStore.apiKeys`, implement "Reveal" (toggle `type="password"/"text"`), và implement "Save" (call `PUT /api/settings`)
 - `apps/web/src/screens/WelcomeScreen.tsx` — Giữ cho authenticated app (in-app onboarding). Extract TOPIC_PILLS ra constants file riêng.
 - `apps/web/src/screens/HistoryScreen.tsx` — Xem xét: giờ chỉ show pools của authenticated user (data tự filter từ server). Không cần sửa logic nếu đã dùng `usePools()`.
 - `apps/web/src/components/Sidebar.tsx` — Chỉ render khi authenticated
@@ -1184,6 +1234,7 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - `e2e/pages/SetupPoolPage.ts` — Cập nhật nếu cần
 
 **Files mới:**
+- `e2e/lib/auth.ts` — Auth helper utilities: `setupAuthSession(request)`, `clearAuthSession(request)`, `injectAuthCookies(context, cookies)` — share giữa các test files (tránh duplicate setup code)
 - `e2e/tests/auth.spec.ts` — Auth-specific E2E tests
 - `e2e/tests/landing.spec.ts` — Landing page E2E tests
 - `apps/web/src/screens/TermsPage.tsx` — Terms of Service placeholder (xem 8.11)
@@ -1251,5 +1302,21 @@ Task này có scope lớn (~30+ files thay đổi, ~15+ files mới). Để gi�
 - Plan đã đặc tả delete account confirmation dialog (6.9A).
 - Plan đã yêu cầu extract TOPIC_PILLS constant để share (7.2, Phase 4B).
 - Plan đã yêu cầu HSTS header cho production (Phase 4C).
+
+**Bổ sung từ code review chi tiết (2026-03-16):**
+- Plan đã đặc tả `ApiError.unauthorized()` + `tooManyRequests()` cần thêm vào `errorHandler.ts` (GAP 1).
+- Plan đã đặc tả ownership check explicit cho `PATCH /conversations/:id/link-meeting` — verify cả conversation.userId lẫn pool.userId (GAP 2).
+- Plan đã clarify zombie recovery behavior khi cascade delete — an toàn vì `status='completed'` trước khi xóa (GAP 3).
+- Plan đã đặc tả Redis reverse index `user:sessions:{userId}` cho O(1) session lookup khi delete account (GAP 4).
+- Plan đã yêu cầu update `vitest.setup.ts` với mock auth env vars TRƯỚC khi thêm auth config schema (GAP 5).
+- Plan đã list `Dialog.tsx` component vào Phase 4B files mới (GAP 6).
+- Plan đã đặc tả API key section trong SettingsScreen cần wire handlers (GAP 7).
+- Plan đã specify `QueryClient` defaultOptions + 401 handler location cụ thể trong `api.ts` (GAP 8).
+- Plan đã specify error body parsing pattern cho `api.ts` `request()` và `sendConversationMessageStream()` (GAP 9).
+- Plan đã thêm 429 rate limit error state vào auth panel error states (GAP 10).
+- Plan đã thêm focus trap requirement vào accessibility spec (GAP 11).
+- Plan đã clarify `AuthPanel.tsx` bao gồm cả Bottom Sheet logic — không tách thành 2 file (GAP 12).
+- Plan đã yêu cầu reset script clear Redis session keys (GAP 13).
+- Plan đã list `e2e/lib/auth.ts` helper utility vào Phase 4C files mới (GAP 14).
 
 - Không có implementation code trong đợt cập nhật này; chỉ cập nhật tài liệu kế hoạch.

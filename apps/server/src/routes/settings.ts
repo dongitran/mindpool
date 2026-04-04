@@ -6,12 +6,13 @@ import { updateSettingsSchema } from '@mindpool/shared';
 const router = Router();
 
 // GET /settings — get current settings (create default if not exists)
-router.get('/', async (_req, res, next) => {
+router.get('/', async (req, res, next) => {
   try {
-    let settings = await Settings.findOne({ userId: 'default' });
+    const userId = req.user!.id;
+    let settings = await Settings.findOne({ userId });
 
     if (!settings) {
-      settings = await Settings.create({ userId: 'default' });
+      settings = await Settings.create({ userId });
     }
 
     const obj = settings.toObject();
@@ -28,6 +29,7 @@ router.get('/', async (_req, res, next) => {
 // PUT /settings — update settings (validated, whitelisted fields only)
 router.put('/', validate(updateSettingsSchema), async (req, res, next) => {
   try {
+    const userId = req.user!.id;
     const update = { ...req.body };
 
     // Encrypt API keys before storing (findOneAndUpdate bypasses pre-save hooks)
@@ -41,7 +43,7 @@ router.put('/', validate(updateSettingsSchema), async (req, res, next) => {
     }
 
     const settings = await Settings.findOneAndUpdate(
-      { userId: 'default' },
+      { userId },
       { $set: update },
       { new: true, upsert: true }
     );

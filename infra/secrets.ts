@@ -10,6 +10,8 @@ export function createSecrets(
     const redisUrl = config.requireSecret("redisUrl");
     const kimiApiKey = config.requireSecret("kimiApiKey");
     const minimaxApiKey = config.requireSecret("minimaxApiKey");
+    const googleClientId = config.requireSecret("googleClientId");
+    const googleClientSecret = config.requireSecret("googleClientSecret");
 
     return new k8s.core.v1.Secret(
         "mindpool-secret",
@@ -20,6 +22,8 @@ export function createSecrets(
                 REDIS_URL: redisUrl,
                 KIMI_API_KEY: kimiApiKey,
                 MINIMAX_API_KEY: minimaxApiKey,
+                GOOGLE_CLIENT_ID: googleClientId,
+                GOOGLE_CLIENT_SECRET: googleClientSecret,
             },
         },
         { provider }

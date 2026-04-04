@@ -3,9 +3,10 @@ dotenv.config();
 
 import express from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import { config } from './config';
-import { apiRouter } from './routes';
+import { publicApiRouter, protectedApiRouter } from './routes';
 import { errorHandler } from './middleware/errorHandler';
 import { logger } from './lib/logger';
 import { redis, redisSub, redisWorker } from './lib/redis';
@@ -38,6 +39,7 @@ app.use(
   })
 );
 app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
 
 const isDev = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
 
@@ -69,18 +71,25 @@ const messageLimiter = rateLimit({
   message: { error: { message: 'Too many messages, please slow down' } },
 });
 
-app.use('/api', globalLimiter);
-app.use('/api/pool/create', poolCreateLimiter);
-app.use('/api/conversations/:id/message', messageLimiter);
-app.use('/api/pool/:id/message', messageLimiter);
+const authLimiter = rateLimit({
+  windowMs: 60_000,
+  max: isDev ? 100 : 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new RedisStore({ sendCommand: (...args: string[]) => redis.call(args[0], ...args.slice(1)) as Promise<RedisReply> }),
+  message: { error: { message: 'Too many auth requests, please try again later' } },
+});
 
-// Routes
-app.use('/api', apiRouter);
+const accountDeleteLimiter = rateLimit({
+  windowMs: 60_000,
+  max: isDev ? 10 : 3,
+  standardHeaders: true,
+  legacyHeaders: false,
+  store: new RedisStore({ sendCommand: (...args: string[]) => redis.call(args[0], ...args.slice(1)) as Promise<RedisReply> }),
+  message: { error: { message: 'Too many delete requests' } },
+});
 
-// Error handler (must be after routes)
-app.use(errorHandler);
-
-// Health check — verifies DB + Redis connectivity
+// Health check — must be before auth (K8s probes have no cookie)
 // /health: used by K8s liveness/readiness probes (internal pod port)
 // /api/health: accessible via Ingress for E2E tests hitting the frontend URL
 app.get(['/health', '/api/health'], async (_req, res) => {
@@ -98,6 +107,25 @@ app.get(['/health', '/api/health'], async (_req, res) => {
   }
   res.json({ status: 'ok', db: 'connected', redis: redisStatus, timestamp: new Date().toISOString() });
 });
+
+// Rate limiters
+app.use('/api', globalLimiter);
+app.use('/api/auth/google/exchange', authLimiter);
+app.use('/api/auth/google/start', authLimiter);
+app.use('/api/auth/google/callback', authLimiter);
+app.use('/api/auth/logout', authLimiter);
+app.use('/api/auth/test-login', authLimiter);
+app.use('/api/auth/account', accountDeleteLimiter);
+app.use('/api/pool/create', poolCreateLimiter);
+app.use('/api/conversations/:id/message', messageLimiter);
+app.use('/api/pool/:id/message', messageLimiter);
+
+// Routes
+app.use('/api', publicApiRouter);   // auth routes (public)
+app.use('/api', protectedApiRouter); // all other routes (protected)
+
+// Error handler (must be after routes)
+app.use(errorHandler);
 
 async function start() {
   try {

@@ -4,6 +4,7 @@ export type PoolStatus = 'setup' | 'active' | 'completed';
 
 export interface Pool {
   _id: string;
+  userId?: string;
   title: string;
   topic: string;
   status: PoolStatus;
