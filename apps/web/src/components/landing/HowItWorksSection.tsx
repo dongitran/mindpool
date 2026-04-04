@@ -5,25 +5,25 @@ const STEPS = [
   {
     num: '01',
     title: 'Describe your topic',
-    desc: 'Chat with MindX — mô tả chủ đề bạn muốn thảo luận.',
+    desc: 'Chat with MindX — describe the topic you want to explore.',
     accent: '#3dffc0',
   },
   {
     num: '02',
     title: 'AI picks experts',
-    desc: 'MindX chọn panel 3-5 AI agents chuyên sâu nhất.',
+    desc: 'MindX assembles a panel of 3–5 specialized AI agents.',
     accent: '#8b7cf8',
   },
   {
     num: '03',
     title: 'Watch them discuss',
-    desc: 'Agents phát biểu, phản biện real-time — bạn tham gia bất cứ lúc nào.',
+    desc: 'Agents debate and challenge each other in real time — jump in anytime.',
     accent: '#3dffc0',
   },
   {
     num: '04',
     title: 'Get the recap',
-    desc: 'MindX tổng hợp kết luận và action items.',
+    desc: 'MindX synthesizes conclusions and key action items.',
     accent: '#ffc46b',
   },
 ];
@@ -72,7 +72,7 @@ export function HowItWorksSection() {
         <h2 className="font-['DM_Serif_Display',serif] text-[34px] md:text-[48px] leading-[1.12] tracking-[-0.5px]">
           <span style={{ color: '#e4e4f4' }}>From question to insights</span>
           <br />
-          <span style={{ color: '#6b6b90' }}>in minutes</span>
+          <span style={{ color: '#6b6b90' }}>in under a minute</span>
         </h2>
       </motion.div>
 

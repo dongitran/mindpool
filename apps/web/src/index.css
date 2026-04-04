@@ -25,11 +25,33 @@ body {
   overflow: hidden;
 }
 
+/* Landing page needs vertical scroll */
+body.landing-scroll {
+  overflow: auto;
+  height: auto;
+}
+
 #root {
   display: flex;
   height: 100vh;
   overflow: hidden;
 }
+
+/* ── Topic pills — CSS-driven hover, no JS event handlers ── */
+.topic-pill {
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: rgba(228, 228, 244, 0.55);
+  transition: border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+}
+.topic-pill:hover {
+  border-color: rgba(61, 255, 192, 0.3);
+  color: rgba(61, 255, 192, 0.85);
+  box-shadow: 0 4px 20px rgba(61, 255, 192, 0.07);
+  transform: translateY(-1px);
+}
+
+
 
 /* ── Scrollbar ── */
 ::-webkit-scrollbar { width: 3px; }

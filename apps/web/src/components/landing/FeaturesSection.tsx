@@ -4,37 +4,37 @@ const FEATURES = [
   {
     icon: '⚡',
     title: 'Smart Setup',
-    desc: 'Mô tả chủ đề — AI tự chọn panel chuyên gia phù hợp nhất.',
+    desc: 'Describe your topic — AI auto-selects the most relevant expert panel.',
     accent: '#3dffc0',
   },
   {
     icon: '🙋',
     title: 'Raise Hand Queue',
-    desc: 'Agents tự đăng ký phát biểu theo thứ tự — mỗi ý kiến được lắng nghe.',
+    desc: 'Agents self-register to speak in order — every voice is heard.',
     accent: '#8b7cf8',
   },
   {
     icon: '🧠',
     title: 'Deep Thinking',
-    desc: 'Xem quá trình suy nghĩ của AI trước khi phát biểu.',
+    desc: 'Watch the AI think before it speaks — full reasoning visible.',
     accent: '#ffc46b',
   },
   {
     icon: '📋',
     title: 'Auto Recap',
-    desc: 'Tự động tổng hợp kết luận và action items khi meeting kết thúc.',
+    desc: 'Auto-synthesizes conclusions and action items when the meeting ends.',
     accent: '#3dffc0',
   },
   {
     icon: '💬',
     title: 'Interactive',
-    desc: 'Nhắn tin trực tiếp trong meeting — hỏi thêm hoặc phản biện.',
+    desc: 'Message directly in the meeting — ask follow-ups or push back.',
     accent: '#8b7cf8',
   },
   {
     icon: '🔄',
     title: 'Real-time Stream',
-    desc: 'Theo dõi từng câu phát biểu được stream trực tiếp.',
+    desc: 'Watch every agent response stream live, token by token.',
     accent: '#ffc46b',
   },
 ];
@@ -92,9 +92,9 @@ export function FeaturesSection() {
         viewport={{ once: true, amount: 0.2 }}
       >
         {FEATURES.map((f) => (
-          <motion.div key={f.title} variants={itemVariants}>
+          <motion.div key={f.title} variants={itemVariants} className="h-full">
             <div
-              className="group relative p-6 rounded-xl cursor-default transition-all duration-500 hover:-translate-y-[2px]"
+              className="group relative p-6 rounded-xl cursor-default transition-all duration-500 hover:-translate-y-[2px] h-full"
               style={{
                 background: 'rgba(255,255,255,0.02)',
                 border: '1px solid rgba(255,255,255,0.06)',
